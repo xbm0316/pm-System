@@ -41,14 +41,14 @@ async function redeem(ticket: string, snapshots?: Snapshot[]) {
   return data as RecoveryState
 }
 
-interface ChromeNavigator extends Navigator {
+interface RecoveryNavigator extends Navigator {
   userAgentData?: { brands: { brand: string }[] }
 }
 
 export async function restoreChromeWorkspace(ticket: string, phone: string, spaces: Space[]) {
-  const brands = (navigator as ChromeNavigator).userAgentData?.brands
-  if (!brands?.some(({ brand }) => brand === 'Google Chrome')) {
-    throw new Error('请在原来填写资料的 Google Chrome 中打开恢复链接。')
+  const brands = (navigator as RecoveryNavigator).userAgentData?.brands
+  if (!brands?.some(({ brand }) => brand === 'Google Chrome' || brand === 'Microsoft Edge')) {
+    throw new Error('请在原来填写资料的 Microsoft Edge 或 Google Chrome 中打开恢复链接。')
   }
 
   const status = await redeem(ticket)
@@ -60,7 +60,7 @@ export async function restoreChromeWorkspace(ticket: string, phone: string, spac
     await hasLegacyAttachments(space.id) ? space : null
   )))).filter((space) => space !== null)
   if (!snapshots.length && !attachmentSpaces.length) {
-    throw new Error('这个 Chrome 窗口里没有找到旧资料。请在原先填写资料的 Chrome 用户或窗口中打开恢复链接。')
+    throw new Error('当前浏览器用户下没有找到旧资料。请在原来填写资料的电脑和浏览器用户中打开恢复链接。')
   }
 
   for (const space of attachmentSpaces) {
