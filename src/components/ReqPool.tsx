@@ -14,13 +14,14 @@ import { Button } from '@astryxdesign/core/Button'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { TextArea } from '@astryxdesign/core/TextArea'
-import { useState, useEffect, useRef, useCallback, type RefObject } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode, type RefObject } from 'react'
 import Icon from './Icon'
 import RichTextField from './RichTextField'
 import { richTextPlainText } from '../lib/richText'
 import PriorityBadge from './PriorityBadge'
 import DatePicker from './DatePicker'
 import CompetitorMultiSelect from './CompetitorMultiSelect'
+import { OperationsCanvasCard, OperationsCanvasGroup, type OperationsView } from './OperationsCanvas'
 import {
   REQ_STATUSES,
   PRIORITIES,
@@ -39,7 +40,9 @@ interface Props {
   onOpenTrack: (reqId: string) => void
   onDelete: (reqId: string) => Promise<void>
   activeReqId: string | null
-  openSignal: number
+  view: OperationsView
+  createRequested: boolean
+  onCreateHandled: () => void
   searchQuery?: string
   competitors: Competitor[]
 }
@@ -126,11 +129,8 @@ function MiniScrollbar({ viewportRef, orientation }: MiniScrollbarProps) {
 
 interface StatusGroupProps {
   status: RequirementStatus
-  items: Requirement[]
-  activeReqId: string | null
-  onOpenTrack: (reqId: string) => void
-  onRequestDelete: (req: Requirement) => void
-  onAddChild: (version: string) => void
+  count: number
+  children: ReactNode
 }
 
 function versionParts(version: string) {
@@ -138,7 +138,7 @@ function versionParts(version: string) {
   return match ? match[0].split('.').map((part) => Number(part)) : []
 }
 
-function compareRequirements(a: Requirement, b: Requirement) {
+export function compareRequirements(a: Requirement, b: Requirement) {
   const aParts = versionParts(a.version)
   const bParts = versionParts(b.version)
   const length = Math.max(aParts.length, bParts.length)
@@ -150,37 +150,19 @@ function compareRequirements(a: Requirement, b: Requirement) {
   return b.createdAt - a.createdAt
 }
 
-function StatusGroup({ status, items, activeReqId, onOpenTrack, onRequestDelete, onAddChild }: StatusGroupProps) {
+function RequirementLaneHeading({ status, count }: { status: RequirementStatus; count: number }) {
+  return <BoardLaneHeading name={status} count={count}
+    variant={status === '调研中' ? 'neutral' : status === '测试中' ? 'warning' : status === '已上线' ? 'success' : 'accent'} />
+}
+
+function StatusGroup({ status, count, children }: StatusGroupProps) {
   const bodyRef = useRef<HTMLDivElement>(null)
 
   return (
-    <Card padding={0} variant="muted" className={`status-group status-group--${status === '调研中' ? 'research' : status === '已评审' ? 'reviewed' : status === '开发中' ? 'development' : status === '测试中' ? 'testing' : 'live'}`}>
-      <Layout height="fill" header={<LayoutHeader hasDivider padding={3}><BoardLaneHeading name={status} count={items.length} variant={status === '调研中' ? 'neutral' : status === '测试中' ? 'warning' : status === '已上线' ? 'success' : 'accent'} /></LayoutHeader>} content={<LayoutContent padding={2}>
+    <Card padding={0} variant="muted" data-operation-record={`requirement-status:${status}`} className={`status-group status-group--${status === '调研中' ? 'research' : status === '已评审' ? 'reviewed' : status === '开发中' ? 'development' : status === '测试中' ? 'testing' : 'live'}`}>
+      <Layout height="fill" header={<LayoutHeader hasDivider padding={3}><RequirementLaneHeading status={status} count={count} /></LayoutHeader>} content={<LayoutContent padding={2}>
         <div className="status-group__body-shell">
-        <div className="status-group__body" ref={bodyRef}>
-          {items.length === 0 ? (
-            <EmptyState isCompact title="暂无需求" />
-          ) : items.map((r) => (
-            <div className="req-card-wrap" key={r.id}>
-              <ClickableCard label={`${r.name}，查看需求追踪`} padding={0}
-                className={`req-card${activeReqId === r.id ? ' req-card--selected' : ''}`}
-                onClick={() => onOpenTrack(r.id)}
-              >
-                <div className="req-card__top">
-                  <span className="req-card__ver">{r.version}</span>
-                  <PriorityBadge priority={r.priority} />
-                </div>
-                <div className="req-card__name">{r.name}</div>
-                {r.content && <div className="req-card__content">{richTextPlainText(r.content)}</div>}
-              </ClickableCard>
-              <div className="req-card__bottom-actions" onClick={(event) => event.stopPropagation()}>
-                <IconButton label={`基于 ${r.version} 新增需求`} variant="ghost" size="sm" className="req-card__add" icon={<Icon name="plus" size={14} />} type="button" onClick={() => onAddChild(r.version)} />
-                <IconButton label={`编辑 ${r.name}`} variant="ghost" size="sm" className="req-card__edit" icon={<Icon name="edit" size={13} />} type="button" onClick={() => onOpenTrack(r.id)} />
-                <IconButton label={`删除 ${r.name}`} variant="ghost" size="sm" className="req-card__delete" icon={<Icon name="trash" size={13} />} type="button" onClick={() => onRequestDelete(r)} />
-              </div>
-            </div>
-          ))}
-        </div>
+        <div className="status-group__body" ref={bodyRef}>{count ? children : <EmptyState isCompact title="暂无需求" />}</div>
         <MiniScrollbar viewportRef={bodyRef} orientation="vertical" />
       </div>
       </LayoutContent>} />
@@ -188,7 +170,7 @@ function StatusGroup({ status, items, activeReqId, onOpenTrack, onRequestDelete,
   )
 }
 
-export default function ReqPool({ spaceId, requirements, onAdd, onOpenTrack, onDelete, activeReqId, openSignal, searchQuery = '', competitors }: Props) {
+export default function ReqPool({ spaceId, requirements, onAdd, onOpenTrack, onDelete, activeReqId, view, createRequested, onCreateHandled, searchQuery = '', competitors }: Props) {
   const [showForm, setShowForm] = useState(false)
   const [version, setVersion] = useState('V')
   const [name, setName] = useState('')
@@ -200,22 +182,18 @@ export default function ReqPool({ spaceId, requirements, onAdd, onOpenTrack, onD
   const [deleteTarget, setDeleteTarget] = useState<Requirement | null>(null)
   const [draftId, setDraftId] = useState(() => uid())
 
-  const consumedSignal = useRef(openSignal)
-
   useEffect(() => {
-    if (openSignal !== consumedSignal.current) {
-      consumedSignal.current = openSignal
-      if (openSignal > 0) {
-        openCreate()
-      }
-    }
-  }, [openSignal])
+    if (!createRequested) return
+    openCreate()
+    onCreateHandled()
+  }, [createRequested, onCreateHandled])
 
   const query = searchQuery.trim().toLocaleLowerCase()
-  const list = requirements
+  const list = useMemo(() => requirements
     .filter((r) => r.spaceId === spaceId)
     .filter((r) => !query || [r.name, r.content, r.version, r.priority, r.status].join(' ').toLocaleLowerCase().includes(query))
-    .sort(compareRequirements)
+    .sort(compareRequirements), [query, requirements, spaceId])
+  const previews = useMemo(() => new Map(list.map(({ id, content }) => [id, richTextPlainText(content)])), [list])
   const groupsRef = useRef<HTMLDivElement>(null)
 
   function nextChildVersion(parentVersion: string) {
@@ -270,25 +248,40 @@ export default function ReqPool({ spaceId, requirements, onAdd, onOpenTrack, onD
     attachmentDraft.reset()
   }
 
+  const isCanvas = view === 'canvas'
+  const statuses = REQ_STATUSES.map((status) => {
+    const items = list.filter((item) => item.status === status)
+    const cards = items.map((item) => <OperationsCanvasCard key={item.id} id={`requirement:${item.id}`} label={item.name}>
+      <div className="req-card-wrap" data-operation-record={`requirement:${item.id}`}>
+        <ClickableCard label={`${item.name}，查看需求追踪`} padding={0}
+          className={`req-card${activeReqId === item.id ? ' req-card--selected' : ''}`} onClick={() => onOpenTrack(item.id)}>
+          <div className="req-card__top"><span className="req-card__ver">{item.version}</span><PriorityBadge priority={item.priority} /></div>
+          <div className="req-card__name">{item.name}</div>
+          {item.content && <div className="req-card__content">{previews.get(item.id)}</div>}
+        </ClickableCard>
+        <div className="req-card__bottom-actions">
+          <IconButton label={`基于 ${item.version} 新增需求`} variant="ghost" size="sm" className="req-card__add" icon={<Icon name="plus" size={14} />} onClick={() => openCreate(nextChildVersion(item.version))} />
+          <IconButton label={`编辑 ${item.name}`} variant="ghost" size="sm" className="req-card__edit" icon={<Icon name="edit" size={13} />} onClick={() => onOpenTrack(item.id)} />
+          <IconButton label={`删除 ${item.name}`} variant="ghost" size="sm" className="req-card__delete" icon={<Icon name="trash" size={13} />} onClick={() => setDeleteTarget(item)} />
+        </div>
+      </div>
+    </OperationsCanvasCard>)
+    const groupId = `requirement-status:${status}`
+    return isCanvas ? <OperationsCanvasGroup key={status} movementId={groupId} headingLabel={status}
+      heading={<div data-operation-record={groupId}><RequirementLaneHeading status={status} count={items.length} /></div>}>
+      {cards}
+    </OperationsCanvasGroup> : <StatusGroup key={status} status={status} count={items.length}>{cards}</StatusGroup>
+  })
+
   return (
-    <div className="req-pool-page">
+    <div className={isCanvas ? 'ops-records ops-requirements' : 'req-pool-page'}>
+      {isCanvas ? statuses : <>
       <div className="req-pool-toolbar"><div className="req-pool-toolbar__title">需求池</div><Button label="新增需求" variant="primary" icon={<Icon name="plus" size={14} />} type="button" onClick={() => openCreate()} /></div>
       <div className="status-groups-shell req-pool-shell">
-        <div className="status-groups" ref={groupsRef}>
-          {REQ_STATUSES.map((st) => (
-            <StatusGroup
-              key={st}
-              status={st}
-              items={list.filter((r) => r.status === st)}
-              activeReqId={activeReqId}
-              onOpenTrack={onOpenTrack}
-              onRequestDelete={setDeleteTarget}
-              onAddChild={(parentVersion) => openCreate(nextChildVersion(parentVersion))}
-            />
-          ))}
-        </div>
+        <div className="status-groups" ref={groupsRef}>{statuses}</div>
         <MiniScrollbar viewportRef={groupsRef} orientation="horizontal" />
       </div>
+      </>}
 
       {showForm && (
         <WorkspaceOverlay label="新增需求" onClose={closeForm}>

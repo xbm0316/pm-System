@@ -660,12 +660,15 @@ export async function readLocalAttachment(fileId: string) {
   return new File([blob], cloud.original_name, { type: cloud.mime_type })
 }
 
-export async function fetchLocalBuffer(url: string) {
+export async function fetchLocalBlob(url: string): Promise<Blob> {
   if (url.startsWith(LOCAL_FILE_PREFIX)) {
-    const file = await readLocalAttachment(decodeURIComponent(url.slice(LOCAL_FILE_PREFIX.length)))
-    return file.arrayBuffer()
+    return readLocalAttachment(decodeURIComponent(url.slice(LOCAL_FILE_PREFIX.length)))
   }
   const response = await fetch(url)
   if (!response.ok) throw new Error('文件读取失败')
-  return response.arrayBuffer()
+  return response.blob()
+}
+
+export async function fetchLocalBuffer(url: string) {
+  return (await fetchLocalBlob(url)).arrayBuffer()
 }

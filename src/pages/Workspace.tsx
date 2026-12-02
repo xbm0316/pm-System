@@ -1,33 +1,43 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { HStack, VStack } from '@astryxdesign/core/Layout'
 import { Text } from '@astryxdesign/core/Text'
+import type { TreeListItemData } from '@astryxdesign/core/TreeList'
+import { Theme } from '@astryxdesign/core/theme'
+import { neutralTheme } from '@astryxdesign/theme-neutral/built'
 import TopBar from '../components/TopBar'
-import ReqPool from '../components/ReqPool'
+import ReqPool, { compareRequirements } from '../components/ReqPool'
 import CompAnalysis from '../components/CompAnalysis'
 import RequirementDetailPage from '../components/RequirementDetailPage'
 import ProjectManagerBoard, { normalizeProjectStore } from '../components/ProjectManagerBoard'
-import OperationsWorkspace, { normalizeOperationsState, type OperationsState } from '../components/OperationsWorkspace'
+import OperationsWorkspace, { campaignStatuses, normalizeOperationsState, type OperationsState } from '../components/OperationsWorkspace'
+import OperationsCanvas, { type OperationsView } from '../components/OperationsCanvas'
+import OperationsDock from '../components/OperationsDock'
+import { groupKnowledgeCards } from '../components/OperationsKnowledgeBoard'
 import SummaryWorkspace from '../components/SummaryWorkspace'
 import TodoWorkspace, { TodoDetailDialog } from '../components/TodoWorkspace'
 import { WorkspaceOverlay } from '../components/WorkspaceDialog'
-import { WORKSPACE_TABS, MENUS, type Space, type Requirement, type RequirementStatus, type Competitor, type WorkspaceTabKey, type ProjectStore } from '../lib/store'
+import { WORKSPACE_TABS, MENUS, REQ_STATUSES, type Space, type Requirement, type RequirementStatus, type Competitor, type WorkspaceTabKey, type ProjectStore } from '../lib/store'
 import { fetchRequirements, insertRequirement, updateRequirement, updateRequirementStatus, updateRequirementAttachments, fetchCompetitors, insertCompetitor, updateCompetitor, deleteCompetitorRow, deleteRequirementRow } from '../lib/api'
 import { deleteLocalFilesForEntity, listLocalFiles } from '../lib/localFiles'
-import { normalizeTodos, useTodoReminders, workspaceTodoActions } from '../lib/todos'
+import { groupTodos, normalizeTodos, useTodoReminders, workspaceTodoActions } from '../lib/todos'
 import { useWorkspaceSync } from '../lib/workspaceSync'
+import './operations-canvas.css'
 
 const TODO_TAB = { key: 'todos', label: '待办事项', icon: 'check' }
+const productListTabs = [...MENUS['产品经理'], TODO_TAB]
 
 interface Props {
   space: Space
+  workspaceKey: string
   onBackToHome: () => void
 }
 
-export default function Workspace({ space, onBackToHome }: Props) {
+export default function Workspace({ space, workspaceKey, onBackToHome }: Props) {
   const isProductManager = space.types.includes('产品经理')
   const isOperationsManager = !isProductManager && space.types.includes('独立站电商运营')
+  const hasCanvas = isProductManager || isOperationsManager
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<WorkspaceTabKey>('workbench')
   const [showTodos, setShowTodos] = useState(false)
   const [todoDetailId, setTodoDetailId] = useState<string | null>(null)
@@ -38,10 +48,13 @@ export default function Workspace({ space, onBackToHome }: Props) {
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [productWriteError, setProductWriteError] = useState('')
   const [productLoadError, setProductLoadError] = useState('')
+  const [productLoading, setProductLoading] = useState(isProductManager)
   const [productLoadAttempt, setProductLoadAttempt] = useState(0)
   const [activeMenu, setActiveMenu] = useState(isOperationsManager ? 'ops-knowledge' : isProductManager ? 'req' : 'proj')
+  const [operationsView, setOperationsView] = useState<OperationsView>('canvas')
+  const [operationsFocus, setOperationsFocus] = useState<{ id: string; itemId: string } | null>(null)
+  const [operationsCreate, setOperationsCreate] = useState<string | null>(null)
   const [detailTarget, setDetailTarget] = useState<string | null>(null)
-  const [addSignal, setAddSignal] = useState<Record<string, number>>({})
   const [requirements, setRequirements] = useState<Requirement[]>([])
   const [competitors, setCompetitors] = useState<Competitor[]>([])
   const sync = useWorkspaceSync(space.id)
@@ -68,6 +81,8 @@ export default function Workspace({ space, onBackToHome }: Props) {
   useEffect(() => {
     if (!isProductManager) return
     let cancelled = false
+    setProductLoading(true)
+    setProductLoadError('')
     void (async () => {
       const [fetchedRequirements, cs] = await Promise.all([fetchRequirements(space.id), fetchCompetitors(space.id)])
       const requirementsWithLocalFiles = await Promise.all(fetchedRequirements.map(async (requirement) => ({
@@ -83,6 +98,7 @@ export default function Workspace({ space, onBackToHome }: Props) {
       setCompetitors(competitorsWithLocalFiles)
       setProductLoadError('')
     })().catch(() => { if (!cancelled) setProductLoadError('无法读取需求和竞品，请重试') })
+      .finally(() => { if (!cancelled) setProductLoading(false) })
     return () => { cancelled = true }
   }, [space.id, isProductManager, productLoadAttempt])
 
@@ -107,11 +123,17 @@ export default function Workspace({ space, onBackToHome }: Props) {
   async function addRequirement(item: Requirement) {
     await insertRequirement(item)
     setRequirements((prev) => [...prev, item])
+    revealNewCard(`requirement:${item.id}`)
   }
 
   async function addCompetitor(item: Competitor) {
     await insertCompetitor(item)
     setCompetitors((prev) => [...prev, item])
+    revealNewCard(`competitor:${item.id}`)
+  }
+
+  function revealNewCard(id: string) {
+    if (operationsView === 'canvas') setOperationsFocus({ id, itemId: id })
   }
 
   async function updateCompetitorFields(id: string, patch: Partial<Competitor>) {
@@ -142,28 +164,34 @@ export default function Workspace({ space, onBackToHome }: Props) {
     setRequirements((prev) => prev.map((item) => item.id === reqId ? { ...item, ...patch } : item))
   }
 
+  const clearCreateRequest = useCallback(() => setOperationsCreate(null), [])
+  const requirementDetail = detailTarget ? requirements.find((item) => item.id === detailTarget) : undefined
+
   function renderProductContent() {
-    if (detailTarget) {
-      const target = requirements.find((item) => item.id === detailTarget)
-      if (!target) return null
-      return <WorkspaceOverlay label={`需求详情：${target.name}`} onClose={() => setDetailTarget(null)}><div className="requirement-detail-modal-shell"><RequirementDetailPage requirement={target} requirements={requirements} competitors={competitors} onStatusChange={updateReqStatus} onUpdateAttachments={updateRequirementFiles} onUpdateRequirement={updateRequirementFields} onClose={() => setDetailTarget(null)} /></div></WorkspaceOverlay>
-    }
-    if (activeMenu === 'req') return <ReqPool spaceId={space.id} requirements={requirements} competitors={competitors} activeReqId={detailTarget} onAdd={addRequirement} onOpenTrack={setDetailTarget} onDelete={deleteRequirement} openSignal={addSignal.req || 0} searchQuery={searchQuery} />
-    if (activeMenu === 'comp') return <CompAnalysis spaceId={space.id} competitors={competitors} onAdd={addCompetitor} onUpdate={updateCompetitorFields} onDelete={deleteCompetitor} openSignal={addSignal.comp || 0} searchQuery={searchQuery} />
-    return <div className="empty" style={{ padding: '36px 12px' }}><div style={{ fontSize: 12.5 }}>该模块暂未开放</div></div>
+    if (productLoading) return <Text role="status">正在读取需求和竞品…</Text>
+    if (productLoadError) return <HStack gap={2} wrap="wrap">
+      <Banner status="error" title={productLoadError} />
+      <Button label="重试" variant="secondary" onClick={() => setProductLoadAttempt((value) => value + 1)} />
+    </HStack>
+    if (activeMenu === 'comp') return <CompAnalysis spaceId={space.id} competitors={competitors} onAdd={addCompetitor}
+      onUpdate={updateCompetitorFields} onDelete={deleteCompetitor} view={operationsView} searchQuery={searchQuery}
+      createRequested={operationsCreate === 'comp'} onCreateHandled={clearCreateRequest} />
+    return <ReqPool spaceId={space.id} requirements={requirements} competitors={competitors} activeReqId={detailTarget}
+      onAdd={addRequirement} onOpenTrack={setDetailTarget} onDelete={deleteRequirement} view={operationsView} searchQuery={searchQuery}
+      createRequested={operationsCreate === 'req'} onCreateHandled={clearCreateRequest} />
   }
 
   const view = activeWorkspaceTab === 'workbench' ? 'board' : activeWorkspaceTab
-  const workspaceTabs = isProductManager ? MENUS['产品经理'] : isOperationsManager ? MENUS['独立站电商运营'] : WORKSPACE_TABS
-  const activeTopTab = showTodos ? TODO_TAB.key : isProductManager || isOperationsManager ? activeMenu : activeWorkspaceTab
-  const contentClass = `content${isProductManager ? ' content--product' : isOperationsManager ? ' content--operations' : ' content--project'}`
+  const activeTopTab = showTodos ? TODO_TAB.key : hasCanvas ? activeMenu : activeWorkspaceTab
+  const productListView = isProductManager && operationsView === 'list'
   const knowledgeView = isOperationsManager && activeTopTab === 'ops-knowledge'
 
   function changeWorkspaceTab(key: string) {
+    setOperationsFocus(null)
     setShowTodos(key === TODO_TAB.key)
     setSearchQuery('')
     if (key === TODO_TAB.key) return
-    if (isProductManager || isOperationsManager) {
+    if (hasCanvas) {
       setActiveMenu(key)
       setDetailTarget(null)
       return
@@ -173,12 +201,68 @@ export default function Workspace({ space, onBackToHome }: Props) {
     setOpenTaskId(null)
   }
 
-  return <div className="workspace-frame">
+  function openOperationsCreate(key: string) {
+    if (key !== activeTopTab) changeWorkspaceTab(key)
+    setOperationsCreate(key)
+  }
+
+  function operationsTree(): TreeListItemData[] {
+    function leaf(id: string, label: string, target = id): TreeListItemData {
+      return { id, label, isSelected: operationsFocus?.itemId === id, onClick: () => {
+        setSearchQuery('')
+        setOperationsFocus({ id: target, itemId: id })
+      } }
+    }
+    function branch(id: string, label: string, children: TreeListItemData[], target = id): TreeListItemData {
+      return { ...leaf(id, label, target), children, isExpanded: true }
+    }
+
+    if (activeTopTab === 'ops-knowledge') {
+      const types = operations.knowledgeTypes ?? []
+      const groups = groupKnowledgeCards(types, operations.tutorialCards)
+      const entries = types.map(({ id, title }) => branch(`type:${id}`, title,
+        (groups.get(id) ?? []).map((card) => leaf(`resource:${card.id}`, card.title))
+      ))
+      const loose = groups.get('')
+      if (loose?.length) entries.push(branch('unlinked', '未连接', loose.map((card) => leaf(`resource:${card.id}`, card.title)), `resource:${loose[0].id}`))
+      return entries
+    }
+    if (activeTopTab === 'ops-ads') {
+      const statuses = new Set([...campaignStatuses, ...operations.campaigns.map((item) => item.status)])
+      return [...statuses].map((status) => {
+        const plans = operations.campaigns.filter((item) => item.status === status)
+        const items = plans.map((item) => leaf(`campaign:${item.id}`, item.name))
+        return branch(`campaign-status:${status}`, status, items, items[0]?.id ?? 'campaign-overview')
+      })
+    }
+    if (activeTopTab === TODO_TAB.key) return groupTodos(todos, Date.now()).map(({ id, title, items }) =>
+      branch(`todo-status:${id}`, title, items.map((item) => leaf(`todo:${item.id}`, item.title))))
+    if (activeTopTab === 'req') {
+      const sorted = requirements.slice().sort(compareRequirements)
+      return REQ_STATUSES.map((status) => branch(`requirement-status:${status}`, status,
+        sorted.filter((item) => item.status === status).map((item) => leaf(`requirement:${item.id}`, item.name))))
+    }
+    if (activeTopTab === 'comp') return competitors.slice().sort((a, b) => b.createdAt - a.createdAt)
+      .map((item) => leaf(`competitor:${item.id}`, item.name))
+    return operations.products.length ? [branch('products', '全部选品',
+      operations.products.map((item) => leaf(`product:${item.id}`, item.name)),
+      operationsView === 'canvas' ? `product:${operations.products[0].id}` : 'products')] : []
+  }
+
+  const todoWorkspace = <TodoWorkspace todos={todos} searchQuery={searchQuery} error={sync.writeError}
+    onOpenDetails={setTodoDetailId} onSave={saveTodo} onDelete={deleteTodo} onComplete={completeTodo}
+    operationsView={hasCanvas ? operationsView : undefined}
+    showCreateButton={!hasCanvas || productListView}
+    createRequested={operationsCreate === TODO_TAB.key} onCreateHandled={clearCreateRequest} />
+
+  const frame = <div className={`workspace-frame${hasCanvas ? ' workspace-frame--ops' : ''}`}>
     <TopBar
       title={space.name}
-      workspaceTabs={[...workspaceTabs, TODO_TAB]}
+      workspaceTabs={productListView ? productListTabs : hasCanvas ? undefined : [...WORKSPACE_TABS, TODO_TAB]}
       activeWorkspaceTab={activeTopTab}
       onWorkspaceTabChange={changeWorkspaceTab}
+      operationsView={hasCanvas ? operationsView : undefined}
+      onOperationsViewChange={setOperationsView}
       onBackToHome={onBackToHome}
       hideTitle
       searchQuery={searchQuery}
@@ -194,6 +278,7 @@ export default function Workspace({ space, onBackToHome }: Props) {
       onReminderClick={(item) => {
         setShowTodos(false)
         if (item.kind === 'requirement' && item.reqId) {
+          setOperationsFocus(null)
           setActiveMenu('req')
           setDetailTarget(item.reqId)
         } else if (item.taskId) {
@@ -203,19 +288,31 @@ export default function Workspace({ space, onBackToHome }: Props) {
       }}
       onSummaryClick={!sync.rows || isProductManager || isOperationsManager ? undefined : () => setSummaryOpen(true)}
     />
-    <div className={`main${isProductManager ? ' main--product' : ' main--project'}`}>
+    <div className={`main${hasCanvas ? ' main--ops' : ' main--project'}`}>
       {!sync.rows && <VStack gap={2} padding={4}>
         {sync.loadError ? <>
           <Banner status="error" title={sync.loadError} />
           <Button label="重试" variant="secondary" onClick={() => void sync.refresh()} />
         </> : <Text role="status">正在读取账号数据…</Text>}
       </VStack>}
-      {sync.rows && <>
+      {sync.rows && hasCanvas && <>
         {productWriteError && <Banner status="error" title={productWriteError} />}
-        {productLoadError && <HStack padding={2} gap={2} wrap="wrap"><Banner status="error" title={productLoadError} /><Button label="重试" variant="secondary" onClick={() => setProductLoadAttempt((value) => value + 1)} /></HStack>}
         {sync.writeError && !showTodos && <Banner status="error" title={sync.writeError} />}
-        <section className={`${contentClass} workspace-module${knowledgeView ? ' content--knowledge' : ''}`} hidden={showTodos}>
-          {isOperationsManager ? <OperationsWorkspace key={space.id} state={operations} updateState={patchOperations} spaceId={space.id} activeMenu={activeMenu} searchQuery={searchQuery} /> : isProductManager ? renderProductContent() : (
+        <div className="ops-workspace" data-product-list={productListView || undefined}>
+          {!productListView && <OperationsDock active={activeTopTab} productManager={isProductManager} getTreeItems={operationsTree} onNavigate={(key) => {
+            setOperationsCreate(null)
+            if (key !== activeTopTab) changeWorkspaceTab(key)
+          }} onCreate={openOperationsCreate} />}
+          <OperationsCanvas workspaceKey={workspaceKey} module={activeTopTab} view={operationsView} focusRequest={operationsFocus} onCreate={openOperationsCreate}>
+            {showTodos ? todoWorkspace : isProductManager ? renderProductContent() : <OperationsWorkspace state={operations} updateState={patchOperations}
+              spaceId={space.id} activeMenu={activeMenu} searchQuery={searchQuery} view={operationsView}
+              createRequested={operationsCreate === activeMenu} onCreateHandled={clearCreateRequest} />}
+          </OperationsCanvas>
+        </div>
+      </>}
+      {sync.rows && !hasCanvas && <>
+        {sync.writeError && !showTodos && <Banner status="error" title={sync.writeError} />}
+        <section className="content content--project workspace-module" hidden={showTodos}>
             <ProjectManagerBoard
               key={space.id}
               store={projects}
@@ -229,14 +326,20 @@ export default function Workspace({ space, onBackToHome }: Props) {
               onCloseTask={() => setOpenTaskId(null)}
               view={view}
             />
-          )}
         </section>
-        {showTodos && <section className={`${contentClass} content--todos`}>
-          <TodoWorkspace todos={todos} searchQuery={searchQuery} error={sync.writeError} onOpenDetails={setTodoDetailId} onSave={saveTodo} onDelete={deleteTodo} onComplete={completeTodo} />
+        {showTodos && <section className="content content--project content--todos">
+          {todoWorkspace}
         </section>}
       </>}
     </div>
+    {requirementDetail && <WorkspaceOverlay label={`需求详情：${requirementDetail.name}`} onClose={() => setDetailTarget(null)}>
+      <div className="requirement-detail-modal-shell">
+        <RequirementDetailPage requirement={requirementDetail} requirements={requirements} competitors={competitors}
+          onStatusChange={updateReqStatus} onUpdateAttachments={updateRequirementFiles} onUpdateRequirement={updateRequirementFields} onClose={() => setDetailTarget(null)} />
+      </div>
+    </WorkspaceOverlay>}
     {todoDetail && <TodoDetailDialog todo={todoDetail} onClose={() => setTodoDetailId(null)} />}
     {summaryOpen && <SummaryWorkspace projects={projects.projects} tasks={projects.tasks} issues={projects.issues} summaries={projects.summaries} onChange={(summaries) => patchProjects((current) => ({ ...current, summaries }))} onClose={() => setSummaryOpen(false)} />}
   </div>
+  return hasCanvas ? <Theme theme={neutralTheme} mode="dark">{frame}</Theme> : frame
 }

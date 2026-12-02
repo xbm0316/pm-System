@@ -16,6 +16,22 @@ export interface Todo extends TodoFields {
 const HOUR = 60 * 60 * 1000
 const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })
 
+export const todoStatuses = [
+  { id: 'pending', title: '未完成', variant: 'neutral' },
+  { id: 'done', title: '已完成', variant: 'success' },
+  { id: 'overdue', title: '已超时', variant: 'error' },
+] as const
+
+export function getTodoStatus(todo: Todo, now: number) {
+  if (todo.completedAt !== undefined) return 'done'
+  return todo.dueAt < now ? 'overdue' : 'pending'
+}
+
+export function groupTodos(todos: Todo[], now: number) {
+  const ordered = [...todos].reverse().sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+  return todoStatuses.map((status) => ({ ...status, items: ordered.filter((todo) => getTodoStatus(todo, now) === status.id) }))
+}
+
 export function formatTodoDueAt(dueAt: number) {
   return dateTimeFormat.format(dueAt)
 }
@@ -33,10 +49,12 @@ export function workspaceTodoActions(update: (change: (current: Todo[]) => Todo[
     return update(change).then(() => true, () => false)
   }
 
-  function saveTodo(fields: TodoFields, id?: string) {
-    if (id) return updateTodos((current) => current.map((item) => item.id === id ? { ...item, ...fields } : item))
-    const todo: Todo = { ...fields, id: uid(), createdAt: Date.now() }
-    return updateTodos((current) => [...current, todo])
+  async function saveTodo(fields: TodoFields, id?: string) {
+    const todoId = id ?? uid()
+    const saved = await updateTodos((current) => id
+      ? current.map((item) => item.id === id ? { ...item, ...fields } : item)
+      : [...current, { ...fields, id: todoId, createdAt: Date.now() }])
+    return saved ? todoId : null
   }
 
   function completeTodo(id: string) {

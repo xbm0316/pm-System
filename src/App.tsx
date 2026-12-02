@@ -99,6 +99,7 @@ export default function App() {
     await deleteLocalFilesForSpace(id)
     if (phone) {
       await deleteSpaceRow(id)
+      localStorage.removeItem(`jawcat.operations-canvas.v1.${accountId}:${id}`)
       for (const prefix of ['jawcat.project-manager.v4.', 'jawcat.operations.v4.', 'jawcat.workspace-todos.v1.']) {
         localStorage.removeItem(prefix + phone + '.' + id)
       }
@@ -133,6 +134,7 @@ export default function App() {
       <Suspense fallback={loadingView}>
         <Workspace
           key={`${accountId}:${activeSpace.id}`}
+          workspaceKey={`${accountId}:${activeSpace.id}`}
           space={activeSpace}
           onBackToHome={() => setActiveSpaceId(null)}
         />

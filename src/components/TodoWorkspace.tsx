@@ -11,22 +11,28 @@ import { Heading, Text } from '@astryxdesign/core/Text'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { Toolbar } from '@astryxdesign/core/Toolbar'
-import { useRef, useState, type FormEvent } from 'react'
-import { formatTodoDueAt, type Todo, type TodoFields } from '../lib/todos'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { formatTodoDueAt, getTodoStatus, groupTodos, type Todo, type TodoFields } from '../lib/todos'
 import { dateKey } from './DatePicker'
 import Icon from './Icon'
 import RichTextField from './RichTextField'
 import { richTextPlainText } from '../lib/richText'
 import WorkspaceDialog, { WorkspaceDialogActions } from './WorkspaceDialog'
+import { OperationsCanvasCard, OperationsCanvasGroup, useOperationsCanvas, type CanvasPoint, type OperationsView } from './OperationsCanvas'
+import { canvasPosition, useCanvasLinks } from './OperationsCanvasLinks'
 
 interface Props {
   todos: Todo[]
   searchQuery: string
   error: string
   onOpenDetails: (id: string) => void
-  onSave: (fields: TodoFields, id?: string) => Promise<boolean>
+  onSave: (fields: TodoFields, id?: string) => Promise<string | null>
   onDelete: (id: string) => Promise<boolean>
   onComplete: (id: string) => Promise<boolean>
+  operationsView?: OperationsView
+  showCreateButton?: boolean
+  createRequested?: boolean
+  onCreateHandled?: () => void
 }
 
 interface Draft {
@@ -35,6 +41,9 @@ interface Draft {
   content: string
   dueAt: ISODateTimeString | undefined
 }
+
+const todoKey = (id: string) => `todo:${id}`
+const freeTodoKey = (id: string) => `free-todo:${id}`
 
 function newDraft(): Draft {
   return { title: '', content: '', dueAt: `${dateKey(new Date())}T23:59` as ISODateTimeString }
@@ -50,7 +59,14 @@ export function TodoDetailDialog({ todo, onClose }: { todo: Todo; onClose: () =>
   </WorkspaceDialog>
 }
 
-export default function TodoWorkspace({ todos, searchQuery, error, onOpenDetails, onSave, onDelete, onComplete }: Props) {
+export default function TodoWorkspace({
+  todos, searchQuery, error, onOpenDetails, onSave, onDelete, onComplete,
+  operationsView, showCreateButton = !operationsView, createRequested, onCreateHandled,
+}: Props) {
+  const canvas = useOperationsCanvas()
+  const board = useRef<HTMLDivElement>(null)
+  const draftPoint = useRef<CanvasPoint | null>(null)
+  const [placement, setPlacement] = useState<{ id: string; at: CanvasPoint } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Todo | null>(null)
   const [saving, setSaving] = useState(false)
@@ -58,20 +74,53 @@ export default function TodoWorkspace({ todos, searchQuery, error, onOpenDetails
   const titleInput = useRef<HTMLInputElement>(null)
   const canSave = Boolean(draft?.title.trim() && draft.dueAt && !dateInvalid)
   const query = searchQuery.trim().toLocaleLowerCase()
-  // Older records have no timestamp, but storage preserves their insertion order.
   const visible = todos.filter((item) => !query || `${item.title} ${richTextPlainText(item.content)}`.toLocaleLowerCase().includes(query))
-    .reverse().sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
   const now = Date.now()
-  const groups = [
-    { title: '未完成', items: visible.filter((item) => item.completedAt === undefined && new Date(item.dueAt).getTime() >= now), done: false, variant: 'neutral' as const },
-    { title: '已完成', items: visible.filter((item) => item.completedAt !== undefined), done: true, variant: 'success' as const },
-    { title: '已超时', items: visible.filter((item) => item.completedAt === undefined && new Date(item.dueAt).getTime() < now), done: false, variant: 'error' as const },
-  ]
+  const isCanvas = operationsView === 'canvas'
+  const groups = groupTodos(visible, now)
+  const detached = canvas ? visible.filter((todo) => canvas.positions[freeTodoKey(todo.id)]) : []
 
-  function openDraft(value: Draft) {
+  function findCard(key: string) {
+    return board.current?.querySelector<HTMLElement>(`[data-canvas-card="${CSS.escape(key)}"]`)
+  }
+
+  const links = useCanvasLinks((id) => {
+    const at = canvas?.positions[freeTodoKey(id)]
+    if (!at) return
+    setPlacement({ id, at })
+    canvas?.savePosition(freeTodoKey(id), null)
+  }, (id, status) => {
+    const todo = todos.find((item) => item.id === id)
+    return Boolean(todo && getTodoStatus(todo, now) === status)
+  })
+
+  useLayoutEffect(() => {
+    if (!placement || !canvas) return
+    const key = todoKey(placement.id)
+    const at = canvasPosition(findCard(key), canvas)
+    if (!at) return
+    const offset = canvas.positions[key] ?? { x: 0, y: 0 }
+    canvas.savePosition(key, { x: offset.x + placement.at.x - at.x, y: offset.y + placement.at.y - at.y })
+    setPlacement(null)
+  }, [canvas, placement])
+
+  function openDraft(value: Draft, point: CanvasPoint | null = null) {
+    draftPoint.current = point
     setDateInvalid(false)
     setDraft(value)
   }
+
+  useEffect(() => {
+    if (!createRequested) return
+    openDraft(newDraft())
+    onCreateHandled?.()
+  }, [createRequested, onCreateHandled])
+
+  useEffect(() => {
+    if (!canvas?.creation) return
+    openDraft(newDraft(), canvas.creation.at)
+    canvas.clearCreation()
+  }, [canvas])
 
   function editTodo(todo: Todo) {
     const due = new Date(todo.dueAt)
@@ -89,49 +138,69 @@ export default function TodoWorkspace({ todos, searchQuery, error, onOpenDetails
     const saved = await onSave({ title: draft.title.trim(), content: draft.content.trim(), dueAt }, draft.id)
     setSaving(false)
     if (!saved) return
+    const at = draftPoint.current
+    if (at && !draft.id) canvas?.savePosition(freeTodoKey(saved), at)
     if (keepOpen) {
-      openDraft(newDraft())
+      openDraft(newDraft(), at && { x: at.x + 32, y: at.y + 32 })
       titleInput.current?.focus()
     } else setDraft(null)
   }
 
-  return <div className="todo-workspace astryx-todos">
+  function renderCard(item: Todo, floating = false) {
+    return <OperationsCanvasCard key={item.id} id={floating ? freeTodoKey(item.id) : todoKey(item.id)} label={item.title}
+      floatingAt={floating ? canvas?.positions[freeTodoKey(item.id)] : undefined}>
+      <ClickableCard padding={3} className="astryx-todos__card" data-operation-record={todoKey(item.id)} label={`查看详情 ${item.title}`} onClick={() => onOpenDetails(item.id)}>
+        <VStack gap={2}>
+          <Heading level={4} accessibilityLevel={3}>{item.title}</Heading>
+          <Text type="supporting" color="secondary"><time dateTime={new Date(item.dueAt).toISOString()}>{formatTodoDueAt(item.dueAt)}</time></Text>
+          {item.content && <Text type="supporting" color="secondary" maxLines={3}>{richTextPlainText(item.content)}</Text>}
+          <HStack gap={1} hAlign="end" wrap="wrap">
+            <IconButton label={`编辑 ${item.title}`} size="sm" variant="ghost" icon={<Icon name="edit" size={14} />} onClick={() => editTodo(item)} />
+            <IconButton label={`删除 ${item.title}`} size="sm" variant="ghost" icon={<Icon name="trash" size={14} />} onClick={() => setDeleteTarget(item)} />
+            {item.completedAt === undefined && <Button size="sm" variant="secondary" label="完成" aria-label={`完成 ${item.title}`} onClick={() => { void onComplete(item.id) }} />}
+          </HStack>
+        </VStack>
+      </ClickableCard>
+      {links.linkButton(item.id, item.title)}
+    </OperationsCanvasCard>
+  }
+
+  return <div ref={board} className="todo-workspace astryx-todos" data-operations-view={operationsView} onPointerMove={links.updatePointer}>
     <Layout
-      header={<LayoutHeader hasDivider padding={4}>
+      header={isCanvas ? undefined : <LayoutHeader hasDivider padding={4}>
         <Toolbar label="待办操作" gap={2}
           startContent={<><Heading level={3} accessibilityLevel={1}>待办事项</Heading><Badge label={visible.length} variant="neutral" /></>}
-          endContent={<Button label="新增待办" variant="primary" icon={<Icon name="plus" size={16} />} onClick={() => openDraft(newDraft())} />}
+          endContent={showCreateButton ? <Button label="新增待办" variant="primary" icon={<Icon name="plus" size={16} />} onClick={() => openDraft(newDraft())} /> : undefined}
         />
       </LayoutHeader>}
-      content={<LayoutContent padding={4}>
+      content={<LayoutContent padding={isCanvas ? 0 : 4}>
         {error && !draft && !deleteTarget && <Banner status="error" title={error} />}
         <div className="astryx-todos__columns">
-          {groups.map(({ title, items, done, variant }) => (
-            <section className="astryx-todos__section" key={title} aria-label={title}>
-              <HStack gap={2} vAlign="center">
-                <span aria-hidden="true"><StatusDot label={title} variant={variant} /></span>
-                <Heading level={4} accessibilityLevel={2}>{title}</Heading>
-                <Badge label={items.length} variant={done ? 'green' : variant === 'error' ? 'error' : 'neutral'} />
-              </HStack>
-              {items.length ? <div className="todo-grid">
-                {items.map((item) => <ClickableCard key={item.id} padding={3} className="astryx-todos__card" label={`查看详情 ${item.title}`} onClick={() => onOpenDetails(item.id)}>
-                  <VStack gap={2}>
-                    <Heading level={4} accessibilityLevel={3}>{item.title}</Heading>
-                    <Text type="supporting" color="secondary"><time dateTime={new Date(item.dueAt).toISOString()}>{formatTodoDueAt(item.dueAt)}</time></Text>
-                    {item.content && <Text type="supporting" color="secondary" maxLines={3}>{richTextPlainText(item.content)}</Text>}
-                    <HStack gap={1} hAlign="end" wrap="wrap">
-                      <IconButton label={`编辑 ${item.title}`} size="sm" variant="ghost" icon={<Icon name="edit" size={14} />} onClick={() => editTodo(item)} />
-                      <IconButton label={`删除 ${item.title}`} size="sm" variant="ghost" icon={<Icon name="trash" size={14} />} onClick={() => setDeleteTarget(item)} />
-                      {!done && <Button size="sm" variant="secondary" label="完成" aria-label={`完成 ${item.title}`} onClick={() => { void onComplete(item.id) }} />}
-                    </HStack>
-                  </VStack>
-                </ClickableCard>)}
-              </div> : <EmptyState isCompact title={query ? '暂无匹配的待办事项' : `暂无${title}的待办事项`} />}
+          {groups.map(({ id, title, items, variant }) => {
+            const cards = items.filter((item) => !canvas?.positions[freeTodoKey(item.id)])
+            return <section className="astryx-todos__section" key={id} aria-label={title}>
+              <OperationsCanvasGroup listClassName={cards.length ? 'todo-grid' : undefined}
+                movementId={isCanvas ? `todo-status:${id}` : undefined} headingLabel={title} {...links.targetProps(id)}
+                onDisconnect={isCanvas ? (key) => {
+                  const at = canvasPosition(findCard(key), canvas)
+                  if (at) canvas?.savePosition(freeTodoKey(key.slice('todo:'.length)), at)
+                } : undefined} heading={
+                  <HStack gap={2} vAlign="center">
+                    <span aria-hidden="true"><StatusDot label={title} variant={variant} /></span>
+                    <Heading level={4} accessibilityLevel={2} data-operation-record={`todo-status:${id}`}>{title}</Heading>
+                    <Badge label={cards.length} variant={id === 'done' ? 'green' : variant === 'error' ? 'error' : 'neutral'} />
+                  </HStack>
+                }>
+                {cards.map((item) => renderCard(item))}
+                {!isCanvas && !cards.length && <EmptyState isCompact title={query ? '暂无匹配的待办事项' : `暂无${title}的待办事项`} />}
+              </OperationsCanvasGroup>
             </section>
-          ))}
+          })}
         </div>
       </LayoutContent>}
     />
+    {detached.map((item) => renderCard(item, true))}
+    {links.preview}
     {draft && <WorkspaceDialog title={draft.id ? '编辑待办' : '新增待办'} onClose={() => !saving && setDraft(null)} className="todo-dialog">
       <form className="app-dialog-form" onSubmit={save}>
         <VStack gap={3}>

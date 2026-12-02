@@ -32,6 +32,15 @@ function matchesAccept(file: File, accept?: string) {
   })
 }
 
+export function pastedAttachmentFiles(transfer: DataTransfer) {
+  const files = Array.from(transfer.files)
+  if (files.length) return files
+  return Array.from(transfer.items).flatMap((item) => {
+    const file = item.kind === 'file' ? item.getAsFile() : null
+    return file ? [file] : []
+  })
+}
+
 export default function AttachmentPicker({ label, onFiles, files, onRemove, accept, description, isDisabled, isLoading, single = false }: Props) {
   const [source, setSource] = useState<Awaited<ReturnType<typeof pickAttachmentSource>> | null>(null)
   const [selected, setSelected] = useState<string[]>([])
@@ -64,14 +73,7 @@ export default function AttachmentPicker({ label, onFiles, files, onRemove, acce
     if (disabled || source) return
     event.preventDefault()
     event.stopPropagation()
-    const transfer = event.clipboardData
-    const incoming = Array.from(transfer.files)
-    if (!incoming.length) {
-      for (const item of transfer.items) {
-        const file = item.kind === 'file' ? item.getAsFile() : null
-        if (file) incoming.push(file)
-      }
-    }
+    const incoming = pastedAttachmentFiles(event.clipboardData)
     if (incoming.length) add(incoming)
     else setMessage('剪贴板里没有可用文件，请复制文件或图片后重试')
   }

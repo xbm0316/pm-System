@@ -1,5 +1,5 @@
 import { useToast } from '@astryxdesign/core/Toast'
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { saveLocalAttachments } from './localFiles'
 
 const MB = 1024 * 1024
@@ -32,10 +32,10 @@ export function useAttachmentDraft({ maxFiles = 20, maxSize, maxTotal, single = 
     setError(valid.length === incoming.length ? '' : maxSize ? '空文件或超过 ' + maxSize + ' MB 的文件未添加' : '空文件未添加')
   }
 
-  function reset() {
+  const reset = useCallback(() => {
     setFiles([])
     setError('')
-  }
+  }, [])
 
   async function save(
     context: Parameters<typeof saveLocalAttachments>[1],

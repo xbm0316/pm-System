@@ -5,6 +5,7 @@ import { Card } from '@astryxdesign/core/Card'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer'
 import { IconButton } from '@astryxdesign/core/IconButton'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Heading, Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
@@ -12,6 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatTodoDueAt, type Todo } from '../lib/todos'
 import Icon from './Icon'
 import { richTextPlainText } from '../lib/richText'
+import type { OperationsView } from './OperationsCanvas'
 
 type Reminder = { id: string; kind: 'task' | 'issue' | 'requirement'; title: string; dueDate: string; taskId?: string; reqId?: string }
 
@@ -35,22 +37,28 @@ interface Props {
   todoDetailsOpen?: boolean
   onSummaryClick?: () => void
   hideTitle?: boolean
+  operationsView?: OperationsView
+  onOperationsViewChange?: (view: OperationsView) => void
 }
 
 export default function TopBar({
   title, workspaceTabs, activeWorkspaceTab, onWorkspaceTabChange, onBackToHome, onLogout,
   searchQuery = '', searchLabel = '搜索工作空间', onSearchChange, reminderCount = 0, reminderItems = [],
   onReminderClick, todoReminders, todoReminderError, onCompleteTodo, onOpenTodoDetails, todoDetailsOpen = false,
-  onSummaryClick, hideTitle = false,
+  onSummaryClick, hideTitle = false, operationsView, onOperationsViewChange,
 }: Props) {
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery))
   const [reminderOpen, setReminderOpen] = useState(false)
   const [reminderTab, setReminderTab] = useState('tasks')
   const searchWrap = useRef<HTMLDivElement>(null)
+  const reminderControl = useRef<HTMLDivElement>(null)
+  const reminderDrawer = useRef<HTMLDialogElement>(null)
   const reminderWrap = useRef<HTMLDivElement>(null)
   const searchButton = useRef<HTMLButtonElement>(null)
   const detailTrigger = useRef<HTMLElement | null>(null)
+  const outsideReminderFocus = useRef<HTMLElement | null>(null)
   const totalReminders = reminderCount + (todoReminders?.length ?? 0)
+  const showReminders = Boolean(todoReminders || reminderItems.length || reminderCount)
 
   useEffect(() => {
     if (!searchOpen) return
@@ -72,6 +80,34 @@ export default function TopBar({
   }, [searchOpen])
 
   useEffect(() => {
+    if (!reminderOpen || todoDetailsOpen) return
+    const control = reminderControl.current
+    if (!control) return
+
+    const dismissOnOutsideClick = (event: MouseEvent) => {
+      if (event.composedPath().includes(control)) return
+      const focused = document.activeElement
+      outsideReminderFocus.current = focused instanceof HTMLElement && focused !== document.body && !control.contains(focused)
+        ? focused : null
+      setReminderOpen(false)
+    }
+    document.addEventListener('click', dismissOnOutsideClick, true)
+    return () => document.removeEventListener('click', dismissOnOutsideClick, true)
+  }, [reminderOpen, todoDetailsOpen])
+
+  useEffect(() => {
+    const drawer = reminderDrawer.current
+    if (!drawer) return
+
+    function restoreOutsideFocus() {
+      outsideReminderFocus.current?.focus({ preventScroll: true })
+      outsideReminderFocus.current = null
+    }
+    drawer.addEventListener('close', restoreOutsideFocus)
+    return () => drawer.removeEventListener('close', restoreOutsideFocus)
+  }, [showReminders])
+
+  useEffect(() => {
     const trigger = detailTrigger.current
     if (todoDetailsOpen || !trigger) return
     detailTrigger.current = null
@@ -79,11 +115,56 @@ export default function TopBar({
     else reminderWrap.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
   }, [todoDetailsOpen])
 
+  function reminderContents() {
+    return (
+      <div className="app-reminder-drawer" ref={reminderWrap}>
+        {todoReminders && <TabList value={reminderTab} onChange={setReminderTab} role="tablist" size="sm" hasDivider>
+          <Tab value="tasks" label="任务" panelId="task-reminder-panel" />
+          <Tab value="todos" label="待办事项" panelId="todo-reminder-panel" />
+        </TabList>}
+        {todoReminders && reminderTab === 'todos' ? (
+          <div role="tabpanel" aria-label="待办事项" id="todo-reminder-panel" className="app-topbar__reminder-list">
+            {todoReminderError && <Banner status="error" title={todoReminderError} />}
+            {todoReminders.length ? todoReminders.map((item) => (
+              <ClickableCard key={item.id} padding={2} label={`查看待办 ${item.title}`} onClick={(event) => {
+                detailTrigger.current = event.currentTarget.matches('button') ? event.currentTarget : event.currentTarget.querySelector('button')
+                onOpenTodoDetails?.(item.id)
+              }}>
+              <div className="app-topbar__reminder-row">
+                <div>
+                  <Text>{item.title}</Text>
+                  <Text type="supporting" color="secondary" display="block">截止 {formatTodoDueAt(item.dueAt)}</Text>
+                  {item.content && <Text type="supporting" display="block" color="secondary">{richTextPlainText(item.content)}</Text>}
+                </div>
+                <Button size="sm" variant="secondary" label="完成" aria-label={`完成 ${item.title}`} onClick={() => onCompleteTodo?.(item.id)} />
+              </div>
+              </ClickableCard>
+            )) : <Text type="supporting" color="secondary">暂无一小时内到期的待办事项</Text>}
+          </div>
+        ) : (
+          <div role={todoReminders ? 'tabpanel' : undefined} aria-label="任务" id="task-reminder-panel" className="app-topbar__reminder-list">
+            {reminderItems.length ? reminderItems.map((item) => (
+              <ClickableCard key={item.id} padding={2} label={`查看 ${item.title}`} onClick={() => { onReminderClick?.(item); setReminderOpen(false) }}>
+                  <Text>{item.kind === 'task' ? '任务' : item.kind === 'issue' ? '问题' : '需求'} · {item.title}</Text>
+                  <Text type="supporting" color="secondary" display="block">截止 {item.dueDate}</Text>
+              </ClickableCard>
+            )) : <Text type="supporting" color="secondary">暂无 24 小时内到期的内容</Text>}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
-    <header className={`app-topbar${workspaceTabs?.length ? ' app-topbar--workspace' : ''}`}>
+    <header className={`app-topbar${workspaceTabs?.length ? ' app-topbar--workspace' : ''}${operationsView ? ' app-topbar--ops' : ''}`}>
       <div className="app-topbar__start">
-        <IconButton label={onBackToHome ? '返回工作空间' : '退出登录'} icon={<Icon name={onBackToHome ? 'arrowLeft' : 'logout'} size={16} />} onClick={onBackToHome || onLogout} />
+        <IconButton label={onBackToHome ? '返回工作空间' : '退出登录'} variant={operationsView ? 'primary' : 'secondary'} icon={<Icon name={onBackToHome ? 'arrowLeft' : 'logout'} size={16} />} onClick={onBackToHome || onLogout} />
         {!hideTitle && !workspaceTabs?.length && <Heading level={4}>{title}</Heading>}
+        {operationsView && onOperationsViewChange && <SegmentedControl label="显示方式" size="sm" value={operationsView}
+          onChange={(value) => onOperationsViewChange(value === 'list' ? 'list' : 'canvas')}>
+          <SegmentedControlItem value="canvas" label="画布" icon={<Icon name="panelLeft" size={14} />} />
+          <SegmentedControlItem value="list" label="列表" icon={<Icon name="grid" size={14} />} />
+        </SegmentedControl>}
       </div>
       {workspaceTabs && activeWorkspaceTab && onWorkspaceTabChange && <div className="app-topbar__tabs">
         <TabList value={activeWorkspaceTab} onChange={onWorkspaceTabChange} size="sm">
@@ -91,50 +172,22 @@ export default function TopBar({
         </TabList>
       </div>}
       <div className="app-topbar__end">
-        {(todoReminders || reminderItems.length > 0 || reminderCount > 0) && <div className="app-topbar__control">
-          <IconButton label="打开提醒" icon={<Icon name="bell" size={16} />} aria-haspopup="dialog" aria-expanded={reminderOpen} onClick={() => { setSearchOpen(false); setReminderOpen(true) }} />
-          {totalReminders > 0 && <span className="app-topbar__count"><Badge label={totalReminders > 9 ? '9+' : totalReminders} variant="neutral" /></span>}
-          <Drawer label="提醒" side="end" width={400} isOpen={reminderOpen} onOpenChange={setReminderOpen}>
+        {showReminders && <div className="app-topbar__control" ref={reminderControl}>
+          <IconButton label="打开提醒" variant={operationsView ? 'primary' : 'secondary'} icon={<Icon name="bell" size={16} />} aria-haspopup="dialog" aria-expanded={reminderOpen}
+            onClick={() => {
+              outsideReminderFocus.current = null
+              setSearchOpen(false)
+              setReminderOpen((open) => !open)
+            }} />
+          <Drawer ref={reminderDrawer} label="提醒" side="end" width={400} hasScrim={false} isOpen={reminderOpen} onOpenChange={setReminderOpen}
+            className="app-topbar__floating-reminder" data-reminder-open={reminderOpen || undefined}>
             <DrawerHeader title="提醒" onOpenChange={setReminderOpen} hasDivider />
-            <div className="app-reminder-drawer" ref={reminderWrap}>
-              {todoReminders && <TabList value={reminderTab} onChange={setReminderTab} role="tablist" size="sm" hasDivider>
-                <Tab value="tasks" label="任务" panelId="task-reminder-panel" />
-                <Tab value="todos" label="待办事项" panelId="todo-reminder-panel" />
-              </TabList>}
-              {todoReminders && reminderTab === 'todos' ? (
-                <div role="tabpanel" aria-label="待办事项" id="todo-reminder-panel" className="app-topbar__reminder-list">
-                  {todoReminderError && <Banner status="error" title={todoReminderError} />}
-                  {todoReminders.length ? todoReminders.map((item) => (
-                    <ClickableCard key={item.id} padding={2} label={`查看待办 ${item.title}`} onClick={(event) => {
-                      detailTrigger.current = event.currentTarget.matches('button') ? event.currentTarget : event.currentTarget.querySelector('button')
-                      onOpenTodoDetails?.(item.id)
-                    }}>
-                    <div className="app-topbar__reminder-row">
-                      <div>
-                        <Text>{item.title}</Text>
-                        <Text type="supporting" color="secondary" display="block">截止 {formatTodoDueAt(item.dueAt)}</Text>
-                        {item.content && <Text type="supporting" display="block" color="secondary">{richTextPlainText(item.content)}</Text>}
-                      </div>
-                      <Button size="sm" variant="secondary" label="完成" aria-label={`完成 ${item.title}`} onClick={() => onCompleteTodo?.(item.id)} />
-                    </div>
-                    </ClickableCard>
-                  )) : <Text type="supporting" color="secondary">暂无一小时内到期的待办事项</Text>}
-                </div>
-              ) : (
-                <div role={todoReminders ? 'tabpanel' : undefined} aria-label="任务" id="task-reminder-panel" className="app-topbar__reminder-list">
-                  {reminderItems.length ? reminderItems.map((item) => (
-                    <ClickableCard key={item.id} padding={2} label={`查看 ${item.title}`} onClick={() => { onReminderClick?.(item); setReminderOpen(false) }}>
-                        <Text>{item.kind === 'task' ? '任务' : item.kind === 'issue' ? '问题' : '需求'} · {item.title}</Text>
-                        <Text type="supporting" color="secondary" display="block">截止 {item.dueDate}</Text>
-                    </ClickableCard>
-                  )) : <Text type="supporting" color="secondary">暂无 24 小时内到期的内容</Text>}
-                </div>
-              )}
-            </div>
+            {reminderContents()}
           </Drawer>
+          {totalReminders > 0 && <span className="app-topbar__count"><Badge label={totalReminders > 9 ? '9+' : totalReminders} variant="neutral" /></span>}
         </div>}
         {onSearchChange && <div className="app-topbar__control" ref={searchWrap}>
-          <IconButton ref={searchButton} label="打开搜索" icon={<Icon name="search" size={16} />} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)} />
+          <IconButton ref={searchButton} label="打开搜索" variant={operationsView ? 'primary' : 'secondary'} icon={<Icon name="search" size={16} />} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)} />
           {searchOpen && <div className="app-topbar__floating app-topbar__search">
             <Card padding={2} elevation="med">
               <TextInput label={searchLabel} placeholder={`${searchLabel}…`} type="search" isLabelHidden hasAutoFocus hasClear width="100%" value={searchQuery} onChange={onSearchChange} />

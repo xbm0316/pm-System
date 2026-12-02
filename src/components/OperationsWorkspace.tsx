@@ -11,12 +11,12 @@ import { TextArea } from '@astryxdesign/core/TextArea'
 import { Button } from '@astryxdesign/core/Button'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Carousel } from '@astryxdesign/core/Carousel'
-import { Card } from '@astryxdesign/core/Card'
+import { Badge } from '@astryxdesign/core/Badge'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { useHoverCard } from '@astryxdesign/core/HoverCard'
 import { Link } from '@astryxdesign/core/Link'
 import { useSnapPaging } from '@astryxdesign/core/SnapPaging'
-import { pixel, proportional, Table, useTableStickyColumns, type TableColumn } from '@astryxdesign/core/Table'
+import { Heading, Text } from '@astryxdesign/core/Text'
 import { Thumbnail } from '@astryxdesign/core/Thumbnail'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -25,9 +25,12 @@ import { useAttachmentDraft } from '../lib/useAttachmentDraft'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import Icon from './Icon'
 import OperationsKnowledgeBoard, { type TutorialCard, type TutorialType } from './OperationsKnowledgeBoard'
-import { MENUS, uid } from '../lib/store'
-import { deleteLocalFile, deleteLocalFilesForEntity, getLocalFile, localFileUrl, type LocalAttachment } from '../lib/localFiles'
+import { uid } from '../lib/store'
+import { deleteLocalFile, deleteLocalFilesForEntity, getLocalFile, localFileUrl, saveLocalAttachments, type LocalAttachment } from '../lib/localFiles'
 import FileAttachmentList from './FileAttachmentList'
+import { isEmptyOperationsCanvas, OperationsCanvasCard, OperationsCanvasGroup, useOperationsCardMoving, type CanvasPoint, type OperationsView } from './OperationsCanvas'
+import ProductCanvasGallery, { type ProductGridAspect, type ProductGridShape, type ProductGridSize } from './ProductCanvasGallery'
+import { type ProductCellChange } from './ProductGridImageEditor'
 
 interface OperationsWorkspaceProps {
   spaceId: string
@@ -35,10 +38,14 @@ interface OperationsWorkspaceProps {
   searchQuery?: string
   state: OperationsState
   updateState: (change: (current: OperationsState) => OperationsState) => Promise<void>
+  view: OperationsView
+  createRequested: boolean
+  onCreateHandled: () => void
 }
 type ProductConclusion = '继续研究' | '进入测试' | '准备上架' | '作为备选' | '暂停'
 type ProductCurrency = 'CNY' | 'USD'
-type CampaignStatus = '准备中' | '测试中' | '放量中' | '暂停'
+export const campaignStatuses = ['准备中', '测试中', '放量中', '暂停'] as const
+type CampaignStatus = typeof campaignStatuses[number]
 type ReviewDecision = '继续' | '调整' | '暂停'
 type OpsProduct = {
   id: string
@@ -50,6 +57,9 @@ type OpsProduct = {
   clicks?: number | null
   image: string
   images?: string[]
+  imageGridSize?: ProductGridSize
+  imageAspect?: ProductGridAspect
+  imageSlots?: number[]
   imageFileIds?: string[]
   imagePaths?: string[]
   supplier: string
@@ -131,8 +141,16 @@ export function normalizeOperationsState(value: unknown): OperationsState {
   return {
     tutorialCards,
     products: Array.isArray(parsed.products) ? parsed.products.map((item) => {
-      const images = item.images?.length ? item.images : item.image ? [item.image] : []
-      return { ...item, images: images.map((url, index) => item.imageFileIds?.[index] ? localFileUrl(item.imageFileIds[index]) : url) }
+      const images = getProductImages(item)
+      const resolved = item.imageFileIds?.some(Boolean)
+        ? images.map((url, index) => item.imageFileIds?.[index] ? localFileUrl(item.imageFileIds[index]) : url)
+        : images
+      const slots = item.imageSlots
+      const imageSlots = Array.isArray(slots) && slots.length === images.length
+        && slots.every((slot, index) => Number.isSafeInteger(slot) && slot >= 0 && (index === 0 || slot > slots[index - 1]))
+        ? slots : undefined
+      if (resolved === item.images && imageSlots === slots && item.image === (resolved[0] || '')) return item
+      return { ...item, images: resolved, image: resolved[0] || '', imageSlots }
     }) : [],
     campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : [],
     reviews: Array.isArray(parsed.reviews) ? parsed.reviews.map((item) => ({
@@ -148,6 +166,7 @@ function productMoney(value: number, currency: ProductCurrency = 'CNY') {
 }
 const productNumberFormat = new Intl.NumberFormat('zh-CN')
 const GALLERY_PAGE_SIZE = 3
+const emptyProductImages: string[] = []
 
 function getSupplierLink(value?: string) {
   const text = value?.trim()
@@ -175,7 +194,11 @@ function ProductTitle({ title, supplier }: { title: string; supplier: string }) 
 }
 
 function getProductImages(product: OpsProduct) {
-  return product.images?.length ? product.images : product.image ? [product.image] : []
+  return product.images?.length ? product.images : product.image ? [product.image] : emptyProductImages
+}
+
+function getProductImageSlots(product: OpsProduct, images = getProductImages(product)) {
+  return product.imageSlots ?? images.map((_, index) => index)
 }
 
 function ProductGalleryImage({ src, alt, maxHeight }: { src: string; alt: string; maxHeight?: number }) {
@@ -188,6 +211,7 @@ function ProductGalleryImage({ src, alt, maxHeight }: { src: string; alt: string
 }
 
 function ProductThumbnail({ product }: { product: OpsProduct }) {
+  const moving = useOperationsCardMoving()
   const images = getProductImages(product).filter(Boolean)
   const visibleImages = Math.min(images.length, GALLERY_PAGE_SIZE)
   const pageCount = Math.ceil(images.length / GALLERY_PAGE_SIZE)
@@ -201,20 +225,23 @@ function ProductThumbnail({ product }: { product: OpsProduct }) {
     // Use the space above the thumbnail if the resulting preview is still legible.
     setMaxHeight(available >= 100 ? available : undefined)
   }, [])
-  const gallery = useHoverCard({ label, placement: 'above', alignment: 'start', touchTrigger: 'tap', onShow: sizePreview })
+  const gallery = useHoverCard({
+    label, placement: 'above', alignment: 'start', touchTrigger: 'tap', isOpen: moving ? false : undefined, onShow: sizePreview,
+  })
   const attachTrigger = useCallback((element: HTMLButtonElement | null) => {
     trigger.current = element
     gallery.ref(element)
   }, [gallery.ref])
 
   const mainImage = images[0]
-  if (!mainImage) return <Thumbnail className="operations-product-thumbnail" aria-label="暂无商品图片" />
+  if (!mainImage) return <Thumbnail className="ops-product-image" aria-label="暂无商品图片" />
 
   return (
     <>
       <IconButton
         ref={attachTrigger}
-        className="operations-product-thumbnail"
+        className="ops-product-image"
+        data-canvas-drag-surface
         label={`预览 ${product.name} 图片`}
         variant="ghost"
         type="button"
@@ -224,7 +251,7 @@ function ProductThumbnail({ product }: { product: OpsProduct }) {
         onClick={(event) => { if (event.detail === 0) gallery.show() }}
         icon={failedSource === mainImage
           ? <Icon name="image" size={20} />
-          : <img src={mainImage} alt="" loading="lazy" onError={() => setFailedSource(mainImage)} />}
+          : <img src={mainImage} alt="" loading="lazy" draggable={false} onError={() => setFailedSource(mainImage)} />}
       />
       {gallery.renderHoverCard(
         <Carousel
@@ -258,9 +285,9 @@ function ProductThumbnail({ product }: { product: OpsProduct }) {
   )
 }
 
-function OpsModal({ title, onClose, children, actions }: { title: string; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+function OpsModal({ title, onClose, children, actions, center }: { title: string; onClose: () => void; children: ReactNode; actions?: ReactNode; center?: CanvasPoint }) {
   return (
-    <WorkspaceDialog title={title} onClose={onClose} purpose="info" width={760} actions={actions}>
+    <WorkspaceDialog title={title} onClose={onClose} purpose="info" width={760} actions={actions} center={center}>
       {children}
     </WorkspaceDialog>
   )
@@ -272,7 +299,7 @@ function ProductImagePicker({ images, fileIds, imagePaths, onChange, attachments
   images: string[]
   fileIds: string[]
   imagePaths: string[]
-  onChange: (images: string[], fileIds: string[], imagePaths: string[]) => void
+  onChange: (images: string[], fileIds: string[], imagePaths: string[], removedIndex: number) => void
   attachments: ReturnType<typeof useAttachmentDraft>
 }) {
   const [activeIndex, setActiveIndex] = useState(0)
@@ -291,7 +318,7 @@ function ProductImagePicker({ images, fileIds, imagePaths, onChange, attachments
   function removeImage(index: number) {
     if (attachments.saving) return
     if (index >= images.length) { attachments.remove(index - images.length); return }
-    onChange(images.filter((_, current) => current !== index), fileIds.filter((_, current) => current !== index), resolvedPaths.filter((_, current) => current !== index))
+    onChange(images.filter((_, current) => current !== index), fileIds.filter((_, current) => current !== index), resolvedPaths.filter((_, current) => current !== index), index)
   }
   const previews = [...images, ...pendingUrls]
   useEffect(() => { if (activeIndex >= previews.length) setActiveIndex(Math.max(previews.length - 1, 0)) }, [activeIndex, previews.length])
@@ -302,13 +329,15 @@ function ProductImagePicker({ images, fileIds, imagePaths, onChange, attachments
       {previews.length > 1 && <><IconButton label="上一张" icon={<Icon name="chevronLeft" size={16} />} variant="ghost" size="sm" className="operations-image-picker__nav operations-image-picker__nav--prev" type="button" onClick={() => setActiveIndex((activeIndex - 1 + previews.length) % previews.length)} /><IconButton label="下一张" icon={<Icon name="chevronRight" size={16} />} variant="ghost" size="sm" className="operations-image-picker__nav operations-image-picker__nav--next" type="button" onClick={() => setActiveIndex((activeIndex + 1) % previews.length)} /></>}
     </div>
     <div className="operations-image-picker__footer"><div className="operations-image-picker__list">
-      {previews.map((image, index) => <div className={`operations-image-picker__item${index === activeIndex ? ' is-active' : ''}`} key={`${image.slice(0, 24)}-${index}`}><IconButton label={`查看商品图 ${index + 1}`} icon={<img src={image} alt={`商品图 ${index + 1}`} />} variant="ghost" size="sm" className="operations-image-picker__select" type="button" onClick={() => setActiveIndex(index)} /><IconButton label={`删除商品图 ${index + 1}`} icon={<Icon name="close" size={11} />} variant="ghost" size="sm" className="operations-image-picker__remove" type="button" isDisabled={attachments.saving} onClick={() => removeImage(index)} /><small className="operations-image-picker__path">{index >= images.length ? '待保存' : resolvedPaths[index] || '路径暂不可用'}</small></div>)}
+      {previews.map((image, index) => <div className={`operations-image-picker__item${index === activeIndex ? ' is-active' : ''}`} key={`${image.slice(0, 24)}-${index}`}><IconButton label={`查看商品图 ${index + 1}`} icon={<img src={image} alt={`商品图 ${index + 1}`} loading="lazy" decoding="async" />} variant="ghost" size="sm" className="operations-image-picker__select" type="button" onClick={() => setActiveIndex(index)} /><IconButton label={`删除商品图 ${index + 1}`} icon={<Icon name="close" size={11} />} variant="ghost" size="sm" className="operations-image-picker__remove" type="button" isDisabled={attachments.saving} onClick={() => removeImage(index)} /><small className="operations-image-picker__path">{index >= images.length ? '待保存' : resolvedPaths[index] || '路径暂不可用'}</small></div>)}
 
     </div><AttachmentPicker label="添加图片" accept="image/*" description="首张图片将作为商品主图。" files={attachments.files} onRemove={attachments.remove} isDisabled={attachments.saving} onFiles={attachments.add} /><FileAttachmentList files={images.map((image, index) => ({ id: fileIds[index] || 'product-image-' + index, fileId: fileIds[index], name: `商品图片 ${index + 1}`, url: image, kind: 'image' as const, relativePath: resolvedPaths[index] }))} compact /></div>
   </div>
 }
 
-export default function OperationsWorkspace({ state, updateState, spaceId, activeMenu, searchQuery = '' }: OperationsWorkspaceProps) {
+export default function OperationsWorkspace({
+  state, updateState, spaceId, activeMenu, searchQuery = '', view, createRequested, onCreateHandled,
+}: OperationsWorkspaceProps) {
   const productFormId = useId()
   const productAttachments = useAttachmentDraft({ maxFiles: Number.POSITIVE_INFINITY })
   const reviewAttachments = useAttachmentDraft()
@@ -316,19 +345,88 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
   const [campaignDraft, setCampaignDraft] = useState<OpsCampaign | null>(null)
   const [reviewDraft, setReviewDraft] = useState<OpsReview | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'product' | 'campaign' | 'ops-review'; id: string; name: string } | null>(null)
+  const [selectedProduct, setSelectedProduct] = useState<string | null>(null)
+  const [productEditorCenter, setProductEditorCenter] = useState<CanvasPoint>()
+  const productCanvas = useRef<HTMLDivElement>(null)
   const [productTab, setProductTab] = useState<'basic' | 'pricing'>('basic')
-  const stickyProductActions = useTableStickyColumns<OpsProduct>({ endKeys: ['actions'] })
-  const menus = MENUS['独立站电商运营']
   const query = searchQuery.trim().toLocaleLowerCase()
   const knowledgeTypes = state.knowledgeTypes ?? []
   const products = useMemo(() => state.products.filter((item) => !query || `${item.name} ${item.supplier}`.toLocaleLowerCase().includes(query)), [query, state.products])
   const campaigns = useMemo(() => state.campaigns.filter((item) => !query || `${item.name} ${item.platform} ${item.status}`.toLocaleLowerCase().includes(query)), [query, state.campaigns])
-  function newProduct() { productAttachments.reset(); setProductTab('basic'); setProductDraft({ id: uid(), name: '', description: '', sku: '', image: '', images: [], imageFileIds: [], imagePaths: [], supplier: '', cost: 0, price: 0, shipping: 0, paymentFee: 0, adCost: 0, refundReserve: 0, evidence: '', competition: '', fulfillment: '', materials: '', attachments: [], createdAt: Date.now() }) }
+  useEffect(() => {
+    if (!selectedProduct || view !== 'canvas' || activeMenu !== 'ops-products') return
+    const surface = productCanvas.current?.closest('.ops-surface')
+    if (!surface) return
+    const clearSelection = (event: Event) => {
+      if (isEmptyOperationsCanvas(event.target)) setSelectedProduct(null)
+    }
+    surface.addEventListener('click', clearSelection)
+    return () => surface.removeEventListener('click', clearSelection)
+  }, [activeMenu, selectedProduct, view])
+
+  function newProduct() { setProductEditorCenter(undefined); productAttachments.reset(); setProductTab('basic'); setProductDraft({ id: uid(), name: '', description: '', sku: '', image: '', images: [], imageFileIds: [], imagePaths: [], supplier: '', cost: 0, price: 0, shipping: 0, paymentFee: 0, adCost: 0, refundReserve: 0, evidence: '', competition: '', fulfillment: '', materials: '', attachments: [], createdAt: Date.now() }) }
   function editProduct(product: OpsProduct) {
+    setProductEditorCenter(undefined)
     productAttachments.reset()
     setProductTab('basic')
     setProductDraft({ ...product, images: getProductImages(product) })
   }
+  const openCanvasEditor = useCallback((id: string, square: HTMLElement) => {
+    const product = state.products.find((item) => item.id === id)
+    if (!product) return
+    const box = square.getBoundingClientRect()
+    setProductEditorCenter({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    productAttachments.reset()
+    setProductTab('basic')
+    setProductDraft({ ...product, images: getProductImages(product) })
+  }, [state.products, productAttachments.reset])
+
+  const renameProduct = useCallback((id: string, name: string) => updateState((current) => ({
+    ...current, products: current.products.map((product) => product.id === id ? { ...product, name } : product),
+  })), [updateState])
+  const resizeProductGrid = useCallback((id: string, { size, aspect }: ProductGridShape) => updateState((current) => ({
+    ...current, products: current.products.map((product) => product.id === id ? { ...product, imageGridSize: size, imageAspect: aspect } : product),
+  })), [updateState])
+
+  const saveProductCellImages = useCallback(async (id: string, changes: ProductCellChange[]) => {
+    const product = state.products.find((item) => item.id === id)
+    if (!product) throw new Error('找不到这件商品')
+    const replaced = new Set<string>()
+    const saved = await saveLocalAttachments(changes.flatMap(({ file }) => file ? [file] : []), {
+      spaceId, entityType: 'product', entityId: id, pathSegments: ['选品', product.name.trim(), '商品图片'],
+    }, (added) => updateState((current) => {
+      const item = current.products.find((entry) => entry.id === id)
+      if (!item) throw new Error('找不到这件商品')
+      const existing = getProductImages(item)
+      const slots = getProductImageSlots(item, existing)
+      const entries = new Map(existing.map((url, index) => [slots[index], {
+        url, fileId: item.imageFileIds?.[index] || '', relativePath: item.imagePaths?.[index] || '',
+      }]))
+      let addedIndex = 0
+      for (const { slot, file } of changes) {
+        const oldFileId = entries.get(slot)?.fileId
+        if (oldFileId) replaced.add(oldFileId)
+        if (file) {
+          const { url, fileId, relativePath } = added[addedIndex++]
+          entries.set(slot, { url, fileId, relativePath: relativePath || '' })
+        } else entries.delete(slot)
+      }
+      const imageSlots = [...entries.keys()].sort((left, right) => left - right)
+      const ordered = imageSlots.map((slot) => entries.get(slot)!)
+      const images = ordered.map(({ url }) => url)
+      const imageFileIds = ordered.map(({ fileId }) => fileId)
+      imageFileIds.forEach((fileId) => replaced.delete(fileId))
+      return {
+        ...current, products: current.products.map((entry) => entry.id === id ? {
+          ...entry, image: images[0] || '', images, imageSlots, imageFileIds,
+          imagePaths: ordered.map(({ relativePath }) => relativePath || ''),
+        } : entry),
+      }
+    }))
+    void Promise.allSettled([...replaced].map((fileId) => deleteLocalFile(fileId)))
+    return saved
+  }, [spaceId, state.products, updateState])
+
   function closeProduct() {
     if (productAttachments.saving) return
     productAttachments.reset()
@@ -342,25 +440,48 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
     const saved = await productAttachments.save({ spaceId, entityType: 'product', entityId: draft.id, pathSegments: ['选品', draft.name.trim(), '商品图片'] }, (added) => {
       const existing = draft.images || []
       const images = [...existing, ...added.map((file) => file.url)]
-      const next = {
-        ...draft, images, image: images[0] || '',
+      const slots = getProductImageSlots(draft, existing)
+      const nextSlot = (slots[slots.length - 1] ?? -1) + 1
+      const imageFields = {
+        images, image: images[0] || '',
+        imageSlots: [...slots, ...added.map((_, index) => nextSlot + index)],
         imageFileIds: [...existing.map((_, index) => draft.imageFileIds?.[index] || ''), ...added.map((file) => file.fileId)],
         imagePaths: [...existing.map((_, index) => draft.imagePaths?.[index] || ''), ...added.map((file) => file.relativePath || '')],
       }
-      return updateState((current) => ({ ...current, products: [...current.products.filter((item) => item.id !== draft.id), next] }))
+      return updateState((current) => ({
+        ...current,
+        products: current.products.some((item) => item.id === draft.id)
+          ? current.products.map((item) => item.id === draft.id
+            ? { ...draft, ...imageFields, imageGridSize: item.imageGridSize, imageAspect: item.imageAspect }
+            : item)
+          : [...current.products, { ...draft, ...imageFields }],
+      }))
     })
     if (!saved) return
-    const removed = (previous?.imageFileIds || []).filter((id) => !draft.imageFileIds?.includes(id))
+    const removed = (previous?.imageFileIds || []).filter((id) => id && !draft.imageFileIds?.includes(id))
     void Promise.allSettled(removed.map((id) => deleteLocalFile(id)))
     setProductDraft(null)
   }
   function newCampaign() { setCampaignDraft({ id: uid(), name: '', platform: 'Meta', productId: '', landingPage: '', dailyBudget: 0, totalBudget: 0, spend: 0, orders: 0, revenue: 0, status: '准备中', notes: '', createdAt: Date.now() }) }
+  useEffect(() => {
+    if (!createRequested) return
+    if (activeMenu === 'ops-products') newProduct()
+    else if (activeMenu === 'ops-ads') newCampaign()
+    else return
+    onCreateHandled()
+  }, [activeMenu, createRequested, onCreateHandled])
+
   async function saveCampaign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const draft = campaignDraft
     if (!draft?.name.trim() || event.currentTarget.querySelector('[aria-invalid="true"]')) return
     try {
-      await updateState((current) => ({ ...current, campaigns: [...current.campaigns.filter((item) => item.id !== draft.id), draft] }))
+      await updateState((current) => ({
+        ...current,
+        campaigns: current.campaigns.some((item) => item.id === draft.id)
+          ? current.campaigns.map((item) => item.id === draft.id ? draft : item)
+          : [...current.campaigns, draft],
+      }))
       setCampaignDraft(null)
     } catch { /* Workspace reports the sync error while preserving the draft. */ }
   }
@@ -396,57 +517,61 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
   }
   function renderProducts() {
     const labels = { price: '售价', cost: '供应商价格', shipping: '物流成本', paymentFee: '支付手续费', adCost: '广告成本', refundReserve: '退款预留' }
-    const columns: TableColumn<OpsProduct>[] = [
-      { key: 'image', header: '图片', width: pixel(76), align: 'center', renderCell: (product) => <ProductThumbnail product={product} /> },
-      { key: 'name', header: '标题', width: pixel(216), align: 'center', renderCell: (product) => <ProductTitle title={product.name} supplier={product.supplier} /> },
-      { key: 'cost', header: '供应商价格', width: proportional(1, { minWidth: 112 }), align: 'center', renderCell: (product) => productMoney(product.cost, product.currency) },
-      { key: 'price', header: '售价', width: proportional(1, { minWidth: 96 }), align: 'center', renderCell: (product) => productMoney(product.price, product.currency) },
-      { key: 'rank', header: '排名', width: proportional(1, { minWidth: 72 }), align: 'center', renderCell: (product) => product.rank == null ? '—' : productNumberFormat.format(product.rank) },
-      { key: 'clicks', header: '点击量', width: proportional(1, { minWidth: 88 }), align: 'center', renderCell: (product) => product.clicks == null ? '—' : productNumberFormat.format(product.clicks) },
-      { key: 'adCost', header: '广告成本', width: proportional(1, { minWidth: 104 }), align: 'center', renderCell: (product) => productMoney(product.adCost, product.currency) },
-      {
-        key: 'actions', header: '操作', width: pixel(104), align: 'center',
-        renderCell: (product) => (
-          <div className="operations-product-actions">
-            <IconButton label={`编辑商品 ${product.name}`} variant="ghost" size="sm" icon={<Icon name="edit" size={14} />} type="button" onClick={() => editProduct(product)} />
-            <IconButton label={`删除商品 ${product.name}`} variant="ghost" size="sm" icon={<Icon name="trash" size={14} />} type="button" onClick={() => setDeleteTarget({ type: 'product', id: product.id, name: product.name })} />
-          </div>
-        ),
-      },
-    ]
     return <>
-      <div className="operations-section-head">
-        <Button label="添加商品" variant="primary" icon={<Icon name="plus" size={14} />} type="button" onClick={newProduct} />
-      </div>
-      <Card padding={0}>
-        <Table
-          aria-label="选品列表"
-          className="operations-product-table"
-          data={products}
-          idKey="id"
-          columns={columns}
-          plugins={{ stickyColumns: stickyProductActions }}
-          density="balanced"
-          hasHover
-          emptyState={<EmptyState
-            title={query ? '没有匹配的商品' : '还没有商品'}
-            description={query ? '试试其他搜索关键词。' : '点击「添加商品」建立第一条选品记录。'}
-            isCompact
-          />}
-        />
-      </Card>
+      {view === 'list' && <div className="ops-section-title" data-operation-record="products"><Heading level={3} accessibilityLevel={1}>选品库</Heading><Badge label={products.length} variant="neutral" /></div>}
+      {!products.length ? <EmptyState title={query ? '没有匹配的商品' : '还没有商品'}
+        description={query ? '试试其他搜索关键词。' : '从左侧「＋」选择「新增选品」。'} isCompact />
+        : view === 'canvas' ? <div ref={productCanvas} className="ops-product-canvas">
+          {products.map((product) => <ProductCanvasGallery key={product.id} id={product.id} title={product.name}
+            sources={getProductImages(product)} slots={product.imageSlots}
+            size={product.imageGridSize === 3 || product.imageGridSize === 4 ? product.imageGridSize : 2}
+            aspect={product.imageAspect === '16:9' ? '16:9' : '1:1'}
+            selected={selectedProduct === product.id} onSelect={setSelectedProduct}
+            onEdit={openCanvasEditor} onRename={renameProduct} onResizeGrid={resizeProductGrid} onSaveImages={saveProductCellImages} />)}
+        </div> : <div className="ops-card-grid">{products.map((product) => <ClickableCard key={product.id} label={`查看商品 ${product.name}`} onClick={() => editProduct(product)} padding={2} className="ops-product-card" data-operation-record={`product:${product.id}`}>
+            <ProductThumbnail product={product} />
+            <div className="ops-product-card__heading">
+              <Heading level={4} accessibilityLevel={2}><ProductTitle title={product.name} supplier={product.supplier} /></Heading>
+              <div className="operations-product-actions">
+                <IconButton label={`编辑商品 ${product.name}`} variant="ghost" size="sm" icon={<Icon name="edit" size={14} />} onClick={() => editProduct(product)} />
+                <IconButton label={`删除商品 ${product.name}`} variant="ghost" size="sm" icon={<Icon name="trash" size={14} />}
+                  onClick={() => setDeleteTarget({ type: 'product', id: product.id, name: product.name })} />
+              </div>
+            </div>
+            <dl className="ops-product-card__metrics">
+              <div><dt>供应商价格</dt><dd>{productMoney(product.cost, product.currency)}</dd></div>
+              <div><dt>售价</dt><dd>{productMoney(product.price, product.currency)}</dd></div>
+            </dl>
+            <dl className="ops-product-card__metrics ops-product-card__metrics--extra">
+              <div><dt>排名</dt><dd>{product.rank == null ? '—' : productNumberFormat.format(product.rank)}</dd></div>
+              <div><dt>点击量</dt><dd>{product.clicks == null ? '—' : productNumberFormat.format(product.clicks)}</dd></div>
+              <div><dt>广告成本</dt><dd>{productMoney(product.adCost, product.currency)}</dd></div>
+            </dl>
+          </ClickableCard>
+        )}</div>}
       {productDraft && (() => {
+        const imagePicker = <ProductImagePicker attachments={productAttachments} images={productDraft.images ?? emptyProductImages}
+          fileIds={productDraft.imageFileIds ?? emptyProductImages} imagePaths={productDraft.imagePaths ?? emptyProductImages}
+          onChange={(images, imageFileIds, imagePaths, removedIndex) => setProductDraft({
+            ...productDraft, images, imageFileIds, imagePaths, image: images[0] || '',
+            imageSlots: getProductImageSlots(productDraft).filter((_, index) => index !== removedIndex),
+          })} />
+        const saveActions = <>
+          {productEditorCenter && <Button label="删除商品" variant="destructive" isDisabled={productAttachments.saving} onClick={() => {
+            closeProduct()
+            setDeleteTarget({ type: 'product', id: productDraft.id, name: productDraft.name })
+          }} />}
+          <Button label="取消" variant="ghost" type="button" isDisabled={productAttachments.saving} onClick={closeProduct} />
+          <Button label="保存商品" variant="primary" type="submit" form={productFormId} isLoading={productAttachments.saving}
+            isDisabled={!productDraft.name.trim() || (productTab === 'basic' && !productDraft.description)} />
+        </>
         const currency = productDraft.currency ?? 'CNY'
         const contribution = productDraft.price - productDraft.cost - productDraft.shipping - productDraft.paymentFee - productDraft.refundReserve
         const margin = productDraft.price > 0 ? contribution / productDraft.price * 100 : 0
         const breakEvenRoas = contribution > 0 ? productDraft.price / contribution : 0
         const source = getSupplierLink(productDraft.supplier)
         const title = state.products.some((product) => product.id === productDraft.id) ? '编辑商品' : '添加商品'
-        return <OpsModal title={title} onClose={closeProduct} actions={<>
-          <Button label="取消" variant="ghost" type="button" isDisabled={productAttachments.saving} onClick={closeProduct} />
-          <Button label="保存商品" variant="primary" type="submit" form={productFormId} isLoading={productAttachments.saving}
-            isDisabled={!productDraft.name.trim() || (productTab === 'basic' && !productDraft.description)} />
-        </>}>
+        return <OpsModal title={title} onClose={closeProduct} center={productEditorCenter} actions={saveActions}>
           <form id={productFormId} className="operations-product-form" onSubmit={(event) => void saveProduct(event)}>
             <TabList value={productTab} onChange={(tab) => setProductTab(tab === 'pricing' ? 'pricing' : 'basic')} role="tablist" hasDivider>
               <Tab value="basic" label="商品信息" panelId="ops-product-info" />
@@ -462,7 +587,7 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
               <NumberInput label="排名" value={productDraft.rank ?? null} width="100%" min={1} isIntegerOnly isWheelEnabled={false} hasClear onChange={(rank) => setProductDraft((draft) => draft && { ...draft, rank })} />
               <NumberInput label="点击量" value={productDraft.clicks ?? null} width="100%" min={0} isIntegerOnly isWheelEnabled={false} hasClear onChange={(clicks) => setProductDraft((draft) => draft && { ...draft, clicks })} />
               <Field label="商品描述" required><TextArea label="商品描述" value={productDraft.description || ''} isLabelHidden width="100%" isRequired rows={4} placeholder="商品卖点、适用人群和选品判断" onChange={(nextValue) => setProductDraft({ ...productDraft, description: nextValue })} /></Field>
-              <Field label="商品图片"><ProductImagePicker attachments={productAttachments} images={productDraft.images || []} fileIds={productDraft.imageFileIds || []} imagePaths={productDraft.imagePaths || []} onChange={(images, imageFileIds, imagePaths) => setProductDraft({ ...productDraft, images, imageFileIds, imagePaths, image: images[0] || '' })} /></Field>
+              <Field label="商品图片">{imagePicker}</Field>
             </div></section>}
             {productTab === 'pricing' && <section id="ops-product-pricing" role="tabpanel" aria-label="定价与成本" className="operations-product-form__section"><div className="operations-product-form__title">定价与成本</div><div className="operations-product-form__grid">
               {(['price', 'cost', 'shipping', 'paymentFee', 'adCost', 'refundReserve'] as const).map((key) => <Field key={key} label={labels[key]}><NumberInput label={labels[key]} value={productDraft[key]} isLabelHidden width="100%" min={0} step={0.01} units={currency} isWheelEnabled={false} onChange={(value) => setProductDraft((draft) => draft && { ...draft, [key]: value })} /></Field>)}
@@ -479,21 +604,21 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
   function renderAds() {
     const spend = campaigns.reduce((sum, item) => sum + item.spend, 0)
     const revenue = campaigns.reduce((sum, item) => sum + item.revenue, 0)
+    const heading = <div className="ops-section-title"><Heading level={3} accessibilityLevel={1}>投流库</Heading><Badge label={campaigns.length} variant="neutral" /></div>
     return <>
-      <div className="operations-section-head operations-section-head--compact">
-        <Button label="新增投流计划" variant="primary" onClick={newCampaign} />
-      </div>
-      <div className="operations-kpi-row">
+      {view === 'list' && heading}
+      <div className="operations-kpi-row" data-operation-record="campaign-overview">
         <div><span>广告花费</span><strong>¥{money(spend)}</strong></div>
         <div><span>广告收入</span><strong>¥{money(revenue)}</strong></div>
         <div><span>ROAS</span><strong>{spend ? (revenue / spend).toFixed(2) : '0.00'}</strong></div>
       </div>
-      <div className="operations-card-grid">
+      <OperationsCanvasGroup heading={view === 'canvas' ? heading : null} listClassName="ops-card-grid">
         {campaigns.length ? campaigns.map((item) => {
           const roas = item.spend ? item.revenue / item.spend : 0
           const cpa = item.orders ? item.spend / item.orders : 0
           const product = state.products.find((entry) => entry.id === item.productId)
-          return <ClickableCard padding={0} className="operations-data-card" key={item.id} label={`查看投流计划 ${item.name}`} onClick={() => setCampaignDraft({ ...item })}>
+          return <OperationsCanvasCard key={item.id} id={`campaign:${item.id}`}>
+            <ClickableCard padding={3} className="ops-campaign-card" data-operation-record={`campaign:${item.id}`} label={`查看投流计划 ${item.name}`} onClick={() => setCampaignDraft({ ...item })}>
             <div className="operations-data-card__head">
               <span className="operations-status operations-status--进行中">{item.status}</span>
               <div>
@@ -501,8 +626,8 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
                 <IconButton label="删除" variant="ghost" size="sm" icon={<Icon name="trash" size={13} />} type="button" onClick={() => setDeleteTarget({ type: 'campaign', id: item.id, name: item.name })} />
               </div>
             </div>
-            <h2>{item.name}</h2>
-            <p className="operations-muted">{item.platform} · {product?.name || '未关联商品'}</p>
+            <Heading level={4} accessibilityLevel={2}>{item.name}</Heading>
+            <Text type="supporting" color="secondary">{item.platform} · {product?.name || '未关联商品'}</Text>
             <div className="operations-metrics">
               <span>花费<strong>¥{money(item.spend)}</strong></span>
               <span>订单<strong>{item.orders}</strong></span>
@@ -510,9 +635,10 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
               <span>CPA<strong>¥{money(cpa)}</strong></span>
             </div>
             <p className="operations-card-copy">{item.notes || '暂无投放结论'}</p>
-          </ClickableCard>
-        }) : <div className="operations-empty">还没有投流计划，选品进入测试后可以在这里建立第一条广告记录。</div>}
-      </div>
+            </ClickableCard>
+          </OperationsCanvasCard>
+        }) : <EmptyState title={query ? '没有匹配的投流计划' : '还没有投流计划'} isCompact />}
+      </OperationsCanvasGroup>
       {campaignDraft && <OpsModal title={campaignDraft.name ? '编辑投流计划' : '新增投流计划'} onClose={() => setCampaignDraft(null)}>
         <form className="operations-form-grid" onSubmit={saveCampaign}>
           <Field label="计划名称" required>
@@ -539,7 +665,7 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
           <Selector
             label="投放状态"
             width="100%"
-            options={['准备中', '测试中', '放量中', '暂停']}
+            options={[...campaignStatuses]}
             value={campaignDraft.status}
             onChange={(status) => setCampaignDraft({ ...campaignDraft, status: status as CampaignStatus })}
           />
@@ -564,21 +690,22 @@ export default function OperationsWorkspace({ state, updateState, spaceId, activ
     </>
   }
   function renderReviews() { const reviews = state.reviews.filter((item) => !query || `${item.title} ${item.scope} ${item.insight}`.toLocaleLowerCase().includes(query)); return <><div className="operations-section-head"><div><div className="operations-eyebrow">从学习到行动</div><h1>学习复盘</h1><p>记录学到什么、做了什么、哪里不同，以及下一步要验证什么。</p></div><Button label="新增复盘" variant="primary" icon={<Icon name="plus" size={14} />} type="button" onClick={newReview} /></div><div className="operations-card-grid">{reviews.length ? reviews.map((item) => <ClickableCard padding={0} className="operations-data-card" key={item.id} label={`查看复盘 ${item.title}`} onClick={() => { reviewAttachments.reset(); setReviewDraft({ ...item }) }}><div className="operations-data-card__head"><span className="operations-status operations-status--进行中">{item.decision}</span><div><IconButton label="编辑" variant="ghost" size="sm" icon={<Icon name="edit" size={13} />} type="button" onClick={() => { reviewAttachments.reset(); setReviewDraft({ ...item }) }} /><IconButton label="删除" variant="ghost" size="sm" icon={<Icon name="trash" size={13} />} type="button" onClick={() => setDeleteTarget({ type: 'ops-review', id: item.id, name: item.title })} /></div></div><h2>{item.title}</h2><p className="operations-muted">{item.date} · {item.scope}</p><p className="operations-card-copy"><strong>完成：</strong>{item.completed || '暂无记录'}</p><p className="operations-card-copy"><strong>洞察：</strong>{item.insight || '暂无记录'}</p><FileAttachmentList files={item.attachments} compact /><div className="operations-card-meta">下一步：{item.nextAction || '待填写'}</div></ClickableCard>) : <div className="operations-empty">还没有复盘记录，完成一节教程或一次投放后记录判断。</div>}</div>{reviewDraft && <OpsModal title={reviewDraft.title ? '编辑学习复盘' : '新增学习复盘'} onClose={closeReview}><form className="operations-form-grid" onSubmit={(event) => void saveReview(event)}><Field label="复盘标题" required><TextInput label="复盘标题" value={reviewDraft.title} isLabelHidden width="100%" isRequired hasAutoFocus onChange={(nextValue) => setReviewDraft({ ...reviewDraft, title: nextValue })} /></Field><Field label="日期"><DatePicker label="复盘日期" value={reviewDraft.date} onChange={(nextValue) => setReviewDraft({ ...reviewDraft, date: nextValue })} /></Field><Field label="复盘范围"><TextInput label="复盘范围" isLabelHidden width="100%" value={reviewDraft.scope} onChange={(nextValue) => setReviewDraft({ ...reviewDraft, scope: nextValue })} /></Field><Selector label="结论" width="100%" value={reviewDraft.decision} options={['继续', '调整', '暂停']} onChange={(decision) => setReviewDraft({ ...reviewDraft, decision: decision as ReviewDecision })} /><Field label="完成了什么"><TextArea label="完成了什么" isLabelHidden width="100%" rows={4} value={reviewDraft.completed} onChange={(nextValue) => setReviewDraft({ ...reviewDraft, completed: nextValue })} /></Field><Field label="问题与差异"><TextArea label="问题与差异" isLabelHidden width="100%" rows={4} value={reviewDraft.problems} onChange={(nextValue) => setReviewDraft({ ...reviewDraft, problems: nextValue })} /></Field><Field label="关键洞察"><TextArea label="关键洞察" isLabelHidden width="100%" rows={4} value={reviewDraft.insight} onChange={(nextValue) => setReviewDraft({ ...reviewDraft, insight: nextValue })} /></Field><Field label="下一步行动"><TextArea label="下一步行动" isLabelHidden width="100%" rows={4} value={reviewDraft.nextAction} onChange={(nextValue) => setReviewDraft({ ...reviewDraft, nextAction: nextValue })} /></Field><Field label="关联资料"><AttachmentPicker label="添加附件" files={reviewAttachments.files} onRemove={reviewAttachments.remove} isDisabled={reviewAttachments.saving} onFiles={(files) => reviewAttachments.add(files, reviewDraft.attachments)} /><FileAttachmentList files={reviewDraft.attachments} onDelete={reviewAttachments.saving ? undefined : (file) => setReviewDraft({ ...reviewDraft, attachments: reviewDraft.attachments.filter((item) => item.id !== file.id) })} compact />{reviewAttachments.error && <Banner status="error" title={<>{reviewAttachments.error}</>} />}</Field><WorkspaceDialogActions><Button label="取消" variant="ghost" type="button" isDisabled={reviewAttachments.saving} onClick={closeReview} /><Button label="保存复盘" variant="primary" type="submit" /></WorkspaceDialogActions></form></OpsModal>}</> }
-  const activeMenuDef = menus.find((menu) => menu.key === activeMenu) || menus[0]
   if (activeMenu !== 'ops-products' && activeMenu !== 'ops-ads') {
     return <OperationsKnowledgeBoard
       knowledgeTypes={knowledgeTypes}
       tutorialCards={state.tutorialCards}
       searchQuery={searchQuery}
+      view={view}
+      createRequested={createRequested}
+      onCreateHandled={onCreateHandled}
       onChange={(update) => updateState((current) => ({
         ...current,
         ...update({ knowledgeTypes: current.knowledgeTypes ?? [], tutorialCards: current.tutorialCards }),
       }))}
     />
   }
-  return <div className="operations-workspace">
-    <div className="operations-workspace__body">{activeMenu === 'ops-products' ? renderProducts() : renderAds()}</div>
-    {activeMenuDef && <span className="sr-only">{activeMenuDef.label}</span>}
+  return <div className="ops-records">
+    {activeMenu === 'ops-products' ? renderProducts() : renderAds()}
     {deleteTarget && <ConfirmDataDeletion title={'删除「' + deleteTarget.name + '」？'} onClose={() => setDeleteTarget(null)} onDelete={removeRecord} />}
   </div>
 }
