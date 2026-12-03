@@ -32,13 +32,14 @@ interface Props {
   selected: boolean
   onSelect: (id: string) => void
   onEdit: (id: string, grid: HTMLElement) => void
+  onDelete: (id: string, title: string) => void
   onRename: (id: string, title: string) => Promise<void>
   onResizeGrid: (id: string, shape: ProductGridShape) => Promise<void>
   onSaveImages: (id: string, changes: ProductCellChange[]) => Promise<string[]>
 }
 
 export default memo(function ProductCanvasGallery({
-  id, title, sources, slots, size: gridSize, aspect: gridAspect, selected, onSelect, onEdit, onRename, onResizeGrid, onSaveImages,
+  id, title, sources, slots, size: gridSize, aspect: gridAspect, selected, onSelect, onEdit, onDelete, onRename, onResizeGrid, onSaveImages,
 }: Props) {
   const toast = useToast()
   const square = useRef<HTMLDivElement>(null)
@@ -247,6 +248,7 @@ export default memo(function ProductCanvasGallery({
           <div className="ops-gallery__buttons" role="group" aria-label={`${title} 操作`}>
             <IconButton label="详情" icon={<Icon name="doc" />} size="sm" variant="ghost" onClick={() => { if (square.current) onEdit(id, square.current) }} />
             <IconButton label="复制全部图片" icon={<AstryxIcon icon="copy" />} size="sm" variant="ghost" clickAction={copyImages} isDisabled={!images.length} />
+            <IconButton label="删除商品" icon={<Icon name="trash" size={14} />} size="sm" variant="ghost" onClick={() => onDelete(id, title)} />
             <Selector label="网格大小" isLabelHidden width={78} size="sm" value={String(gridSize)} options={gridSizes}
               isDisabled={savingShape} onChange={(value) => void changeShape({ size: Number(value) as ProductGridSize, aspect: gridAspect })} />
             <Selector label="图片比例" isLabelHidden width={78} size="sm" value={gridAspect} options={gridAspects}

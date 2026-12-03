@@ -381,6 +381,10 @@ export default function OperationsWorkspace({
     setProductDraft({ ...product, images: getProductImages(product) })
   }, [state.products, productAttachments.reset])
 
+  const confirmProductDeletion = useCallback((id: string, name: string) => {
+    setDeleteTarget({ type: 'product', id, name })
+  }, [])
+
   const renameProduct = useCallback((id: string, name: string) => updateState((current) => ({
     ...current, products: current.products.map((product) => product.id === id ? { ...product, name } : product),
   })), [updateState])
@@ -527,7 +531,8 @@ export default function OperationsWorkspace({
             size={product.imageGridSize === 3 || product.imageGridSize === 4 ? product.imageGridSize : 2}
             aspect={product.imageAspect === '16:9' ? '16:9' : '1:1'}
             selected={selectedProduct === product.id} onSelect={setSelectedProduct}
-            onEdit={openCanvasEditor} onRename={renameProduct} onResizeGrid={resizeProductGrid} onSaveImages={saveProductCellImages} />)}
+            onEdit={openCanvasEditor} onDelete={confirmProductDeletion} onRename={renameProduct}
+            onResizeGrid={resizeProductGrid} onSaveImages={saveProductCellImages} />)}
         </div> : <div className="ops-card-grid">{products.map((product) => <ClickableCard key={product.id} label={`查看商品 ${product.name}`} onClick={() => editProduct(product)} padding={2} className="ops-product-card" data-operation-record={`product:${product.id}`}>
             <ProductThumbnail product={product} />
             <div className="ops-product-card__heading">
@@ -535,7 +540,7 @@ export default function OperationsWorkspace({
               <div className="operations-product-actions">
                 <IconButton label={`编辑商品 ${product.name}`} variant="ghost" size="sm" icon={<Icon name="edit" size={14} />} onClick={() => editProduct(product)} />
                 <IconButton label={`删除商品 ${product.name}`} variant="ghost" size="sm" icon={<Icon name="trash" size={14} />}
-                  onClick={() => setDeleteTarget({ type: 'product', id: product.id, name: product.name })} />
+                  onClick={() => confirmProductDeletion(product.id, product.name)} />
               </div>
             </div>
             <dl className="ops-product-card__metrics">
@@ -559,7 +564,7 @@ export default function OperationsWorkspace({
         const saveActions = <>
           {productEditorCenter && <Button label="删除商品" variant="destructive" isDisabled={productAttachments.saving} onClick={() => {
             closeProduct()
-            setDeleteTarget({ type: 'product', id: productDraft.id, name: productDraft.name })
+            confirmProductDeletion(productDraft.id, productDraft.name)
           }} />}
           <Button label="取消" variant="ghost" type="button" isDisabled={productAttachments.saving} onClick={closeProduct} />
           <Button label="保存商品" variant="primary" type="submit" form={productFormId} isLoading={productAttachments.saving}
