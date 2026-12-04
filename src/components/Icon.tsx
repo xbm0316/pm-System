@@ -29,6 +29,7 @@ const paths: Record<string, ReactNode> = {
   collapse: <path d="m9 14 3-3 3 3M9 10l3 3 3-3" />,
   logout: <><path d="M10 17l5-5-5-5M15 12H3M21 19V5a2 2 0 0 0-2-2h-4M15 21h4a2 2 0 0 0 2-2" /></>,
   arrowLeft: <><path d="m15 18-6-6 6-6" /><path d="M9 12h12" /></>,
+  arrowUp: <path d="m6 10 6-6 6 6M12 4v16" />,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
   chevronDown: <path d="m6 9 6 6 6-6" />,
   chevronLeft: <path d="m14 6-6 6 6 6" />,

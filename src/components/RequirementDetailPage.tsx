@@ -5,6 +5,7 @@ import { useAttachmentDraft } from '../lib/useAttachmentDraft'
 import AttachmentPicker from './AttachmentPicker'
 import { WorkspaceOverlay } from './WorkspaceDialog'
 import { IconButton } from '@astryxdesign/core/IconButton'
+import { HStack } from '@astryxdesign/core/Layout'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { Button } from '@astryxdesign/core/Button'
 import { useEffect, useRef, useState } from 'react'
@@ -28,9 +29,10 @@ interface Props {
   onUpdateAttachments: (reqId: string, attachments: RequirementAttachment[]) => void
   onUpdateRequirement: (reqId: string, patch: Partial<Requirement>) => Promise<void>
   onClose: () => void
+  onCommand?: () => void
 }
 
-export default function RequirementDetailPage({ requirement, requirements, competitors, onStatusChange, onUpdateAttachments, onUpdateRequirement, onClose }: Props) {
+export default function RequirementDetailPage({ requirement, requirements, competitors, onStatusChange, onUpdateAttachments, onUpdateRequirement, onClose, onCommand }: Props) {
   const [editingRequirement, setEditingRequirement] = useState(false)
   const [draft, setDraft] = useState<RequirementDraft>({ version: requirement.version, name: requirement.name, content: requirement.content, priority: requirement.priority, status: requirement.status, launchDate: requirement.launchDate || '', competitorIds: requirement.competitorIds || [] })
   const [draftAttachments, setDraftAttachments] = useState<RequirementAttachment[]>(requirement.attachments || [])
@@ -92,7 +94,10 @@ export default function RequirementDetailPage({ requirement, requirements, compe
             <h1><span className="requirement-detail-page__name">{requirement.name}</span></h1>
           </div>
         </div>
-        <IconButton label="编辑需求" variant="ghost" size="sm" icon={<Icon name="edit" size={15} />} type="button" onClick={openRequirementEditor} className="requirement-detail-page__edit-button" />
+        <HStack gap={1} vAlign="center" className="requirement-detail-page__head-actions">
+          {onCommand && <IconButton label="用指令处理需求" variant="ghost" size="sm" icon={<Icon name="chat" size={15} />} onClick={onCommand} />}
+          <IconButton label="编辑需求" variant="ghost" size="sm" icon={<Icon name="edit" size={15} />} type="button" onClick={openRequirementEditor} />
+        </HStack>
       </header>
 
       <main className="requirement-detail-page__body" ref={bodyRef}>

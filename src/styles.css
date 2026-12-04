@@ -6200,11 +6200,8 @@ body {
 .requirement-detail-page__edit-version { width: 82px; }
 .requirement-detail-page__edit-name { width: min(300px, 32vw); }
 .requirement-detail-page__edit-priority { width: 72px; }
-.requirement-detail-page__edit-button { position: absolute; top: 50%; right: 18px; transform: translateY(-50%); z-index: 1; }
-.requirement-detail-page__edit-button:hover,
-.requirement-detail-page__edit-button:focus-visible {
-  transform: translateY(-50%);
-}
+.requirement-detail-page__head:has(.requirement-detail-page__head-actions) { flex-direction: row; align-items: center; gap: var(--spacing-2); }
+.requirement-detail-page__head-actions { flex: 0 0 auto; }
 .requirement-create-inline-fields,
 .requirement-edit-inline-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .requirement-competitor-select,
@@ -6222,7 +6219,6 @@ body {
   .requirement-detail-page__edit-name { width: min(42vw, 220px); }
   .requirement-create-inline-fields,
   .requirement-edit-inline-fields { grid-template-columns: 1fr; }
-  .requirement-detail-page__edit-button { right: 10px; }
 }
 
 /* 产品经理需求表单：关联竞品使用与项目表单一致的玻璃下拉多选。 */

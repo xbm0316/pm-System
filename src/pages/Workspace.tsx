@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { HStack, VStack } from '@astryxdesign/core/Layout'
@@ -23,10 +23,12 @@ import { fetchRequirements, insertRequirement, updateRequirement, updateRequirem
 import { deleteLocalFilesForEntity, listLocalFiles } from '../lib/localFiles'
 import { groupTodos, normalizeTodos, useTodoReminders, workspaceTodoActions } from '../lib/todos'
 import { useWorkspaceSync } from '../lib/workspaceSync'
+import { workspaceRecordCommands } from '../lib/workspaceRecordCommands'
 import './operations-canvas.css'
 
 const TODO_TAB = { key: 'todos', label: '待办事项', icon: 'check' }
 const productListTabs = [...MENUS['产品经理'], TODO_TAB]
+const CommandDialog = lazy(() => import('../components/TodoCommandDialog'))
 
 interface Props {
   space: Space
@@ -41,6 +43,11 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<WorkspaceTabKey>('workbench')
   const [showTodos, setShowTodos] = useState(false)
   const [todoDetailId, setTodoDetailId] = useState<string | null>(null)
+  const [commandRequest, setCommandRequest] = useState<{ scope: string; id: string | null }>()
+  const [taskCommandContext, setTaskCommandContext] = useState<{ projectId: string | null; taskId: string | null }>()
+  const onTaskCommandContext = useCallback((projectId: string | null, taskId: string | null) => {
+    setTaskCommandContext({ projectId, taskId })
+  }, [])
   const [searchQuery, setSearchQuery] = useState('')
   const [reminderCount, setReminderCount] = useState(0)
   const [reminderItems, setReminderItems] = useState<{ id: string; kind: 'task' | 'issue' | 'requirement'; title: string; dueDate: string; taskId?: string; reqId?: string; projectId?: string }[]>([])
@@ -63,10 +70,12 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
   const todoRow = sync.rows?.todos
   const operations = useMemo(() => normalizeOperationsState(operationsRow?.data), [operationsRow])
   const projects = useMemo(() => normalizeProjectStore(projectRow?.data), [projectRow])
-  const todos = useMemo(() => normalizeTodos(todoRow?.data), [todoRow])
-  const { saveTodo, deleteTodo, completeTodo } = workspaceTodoActions((change) =>
+  const allTodos = useMemo(() => normalizeTodos(todoRow?.data), [todoRow])
+  const todos = useMemo(() => allTodos.filter((todo) => todo.deletedAt === undefined), [allTodos])
+  const todoActions = workspaceTodoActions((change) =>
     sync.update('todos', todoRow?.revision, normalizeTodos, change)
   )
+  const { saveTodo, deleteTodo, completeTodo } = todoActions
 
   function patchOperations(change: (state: OperationsState) => OperationsState) {
     return sync.update('operations', operationsRow?.revision, normalizeOperationsState, change)
@@ -136,8 +145,8 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
     if (operationsView === 'canvas') setOperationsFocus({ id, itemId: id })
   }
 
-  async function updateCompetitorFields(id: string, patch: Partial<Competitor>) {
-    await updateCompetitor(id, { name: patch.name, url: patch.url, description: patch.description })
+  async function updateCompetitorFields(id: string, patch: Partial<Competitor>, expected?: Competitor) {
+    await updateCompetitor(id, { name: patch.name, url: patch.url, description: patch.description }, expected)
     setCompetitors((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item))
   }
 
@@ -159,8 +168,8 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
     void updateRequirementAttachments(reqId, attachments)
   }
 
-  async function updateRequirementFields(reqId: string, patch: Partial<Requirement>) {
-    await updateRequirement(reqId, patch)
+  async function updateRequirementFields(reqId: string, patch: Partial<Requirement>, expected?: Requirement) {
+    await updateRequirement(reqId, patch, expected)
     setRequirements((prev) => prev.map((item) => item.id === reqId ? { ...item, ...patch } : item))
   }
 
@@ -185,11 +194,32 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
   const activeTopTab = showTodos ? TODO_TAB.key : hasCanvas ? activeMenu : activeWorkspaceTab
   const productListView = isProductManager && operationsView === 'list'
   const knowledgeView = isOperationsManager && activeTopTab === 'ops-knowledge'
+  const commandScope = activeTopTab === 'workbench' ? `${activeTopTab}:${taskCommandContext?.projectId ?? ''}` : activeTopTab
+  const commandTarget = commandRequest?.scope === commandScope ? commandRequest.id : undefined
+  const recordCommands = workspaceRecordCommands(activeTopTab, {
+    requirements, competitors, projects, operations, campaignStatuses,
+    selectedProject: projects.projects.find((project) => project.id === taskCommandContext?.projectId && !project.archivedAt),
+    selectedTask: taskCommandContext?.taskId,
+    selectedRequirement: commandTarget,
+    saveRequirement: updateRequirementFields, saveCompetitor: updateCompetitorFields, patchProjects, patchOperations,
+    open: (record) => {
+      if (activeTopTab === 'req') { setDetailTarget(record.id); return }
+      if (activeTopTab === 'workbench') { setOpenTaskId(record.id); return }
+      const prefixes: Record<string, string> = { comp: 'competitor', 'ops-knowledge': 'resource', 'ops-products': 'product', 'ops-ads': 'campaign' }
+      const prefix = prefixes[activeTopTab]
+      if (prefix && operationsView === 'canvas') {
+        const id = `${prefix}:${record.id}`
+        setSearchQuery('')
+        setOperationsFocus({ id, itemId: id })
+      } else setSearchQuery(record.title)
+    },
+  })
 
   function changeWorkspaceTab(key: string) {
     setOperationsFocus(null)
     setShowTodos(key === TODO_TAB.key)
     setSearchQuery('')
+    setCommandRequest(undefined)
     if (key === TODO_TAB.key) return
     if (hasCanvas) {
       setActiveMenu(key)
@@ -255,7 +285,7 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
     showCreateButton={!hasCanvas || productListView}
     createRequested={operationsCreate === TODO_TAB.key} onCreateHandled={clearCreateRequest} />
 
-  const frame = <div className={`workspace-frame${hasCanvas ? ' workspace-frame--ops' : ''}`}>
+  const frame = <div className={`workspace-frame${hasCanvas ? ' workspace-frame--ops' : ''}`} data-todo-canvas={showTodos && hasCanvas && operationsView === 'canvas' && Boolean(sync.rows) || undefined}>
     <TopBar
       title={space.name}
       workspaceTabs={productListView ? productListTabs : hasCanvas ? undefined : [...WORKSPACE_TABS, TODO_TAB]}
@@ -276,6 +306,7 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
       onOpenTodoDetails={setTodoDetailId}
       todoDetailsOpen={Boolean(todoDetail)}
       onReminderClick={(item) => {
+        setCommandRequest(undefined)
         setShowTodos(false)
         if (item.kind === 'requirement' && item.reqId) {
           setOperationsFocus(null)
@@ -324,6 +355,7 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
               onOpenTask={view !== 'board' ? (taskId) => { setActiveWorkspaceTab('workbench'); setOpenTaskId(taskId) } : undefined}
               openTaskId={view === 'board' ? openTaskId : undefined}
               onCloseTask={() => setOpenTaskId(null)}
+              onCommandContext={onTaskCommandContext}
               view={view}
             />
         </section>
@@ -335,10 +367,18 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
     {requirementDetail && <WorkspaceOverlay label={`需求详情：${requirementDetail.name}`} onClose={() => setDetailTarget(null)}>
       <div className="requirement-detail-modal-shell">
         <RequirementDetailPage requirement={requirementDetail} requirements={requirements} competitors={competitors}
-          onStatusChange={updateReqStatus} onUpdateAttachments={updateRequirementFiles} onUpdateRequirement={updateRequirementFields} onClose={() => setDetailTarget(null)} />
+          onStatusChange={updateReqStatus} onUpdateAttachments={updateRequirementFiles} onUpdateRequirement={updateRequirementFields} onClose={() => setDetailTarget(null)}
+          onCommand={() => { setDetailTarget(null); setCommandRequest({ scope: 'req', id: requirementDetail.id }) }} />
       </div>
     </WorkspaceOverlay>}
-    {todoDetail && <TodoDetailDialog todo={todoDetail} onClose={() => setTodoDetailId(null)} />}
+    {todoDetail && <TodoDetailDialog todo={todoDetail} onClose={() => setTodoDetailId(null)} onCommand={showTodos ? () => {
+      setTodoDetailId(null)
+      setCommandRequest({ scope: TODO_TAB.key, id: todoDetail.id })
+    } : undefined} />}
+    {sync.rows && (showTodos || recordCommands && (!isProductManager || !productLoading && !productLoadError)) && <Suspense fallback={null}>
+      <CommandDialog key={commandScope} workspaceKey={workspaceKey} todos={allTodos} visible target={commandTarget} module={recordCommands}
+        onOpen={() => setCommandRequest({ scope: commandScope, id: null })} onClose={() => setCommandRequest(undefined)} onOpenDetails={setTodoDetailId} actions={todoActions} />
+    </Suspense>}
     {summaryOpen && <SummaryWorkspace projects={projects.projects} tasks={projects.tasks} issues={projects.issues} summaries={projects.summaries} onChange={(summaries) => patchProjects((current) => ({ ...current, summaries }))} onClose={() => setSummaryOpen(false)} />}
   </div>
   return hasCanvas ? <Theme theme={neutralTheme} mode="dark">{frame}</Theme> : frame

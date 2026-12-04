@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:todo-commands": "node --test scripts/test-todo-commands.mjs"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.17",

@@ -1,4 +1,5 @@
 .workspace-frame--ops {
+  --ops-grid-pattern: radial-gradient(circle, var(--color-border) .75px, transparent 1px);
   min-height: 0;
   background: #000;
   color: var(--color-text-primary);
@@ -11,6 +12,24 @@
 }
 
 .app-topbar.app-topbar--ops { background: transparent; }
+.workspace-frame[data-todo-canvas] {
+  position: relative;
+  --todo-toolbar-clearance: var(--spacing-12);
+}
+.workspace-frame[data-todo-canvas] > .app-topbar {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  background: transparent;
+  border-bottom-color: transparent;
+  pointer-events: none;
+}
+.workspace-frame[data-todo-canvas] > .app-topbar :is(button, .astryx-segmented-control, .app-topbar__floating, .app-topbar__floating-reminder) {
+  pointer-events: auto;
+}
+.workspace-frame[data-todo-canvas] .ops-world { padding-block-start: calc(var(--spacing-5) + var(--todo-toolbar-clearance)); }
+.workspace-frame[data-todo-canvas] .ops-dock { inset-block-start: var(--todo-toolbar-clearance); }
+.workspace-frame[data-todo-canvas] > .main--ops > :not(.ops-workspace):first-child { margin-block-start: var(--todo-toolbar-clearance); }
 .app-topbar--ops .app-topbar__start { min-width: 0; }
 .app-topbar--ops .astryx-segmented-control { flex-shrink: 0; }
 .app-topbar--ops .astryx-segmented-control-item[aria-checked="true"] {
@@ -77,7 +96,7 @@
   overflow: clip;
   touch-action: none;
   cursor: grab;
-  background-image: radial-gradient(circle, var(--color-border) .75px, transparent 1px);
+  background-image: var(--ops-grid-pattern);
   background-size: var(--spacing-5) var(--spacing-5);
 }
 .ops-surface[data-view="canvas"]:has(dialog[open]) { touch-action: auto; }

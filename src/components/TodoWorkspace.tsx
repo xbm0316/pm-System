@@ -15,7 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { formatTodoDueAt, getTodoStatus, groupTodos, type Todo, type TodoFields } from '../lib/todos'
 import { dateKey } from './DatePicker'
 import Icon from './Icon'
-import RichTextField from './RichTextField'
+import RichTextField, { RichTextContent } from './RichTextField'
 import { richTextPlainText } from '../lib/richText'
 import WorkspaceDialog, { WorkspaceDialogActions } from './WorkspaceDialog'
 import { OperationsCanvasCard, OperationsCanvasGroup, useOperationsCanvas, type CanvasPoint, type OperationsView } from './OperationsCanvas'
@@ -49,12 +49,13 @@ function newDraft(): Draft {
   return { title: '', content: '', dueAt: `${dateKey(new Date())}T23:59` as ISODateTimeString }
 }
 
-export function TodoDetailDialog({ todo, onClose }: { todo: Todo; onClose: () => void }) {
-  return <WorkspaceDialog title="待办详情" onClose={onClose} purpose="info" className="todo-dialog">
+export function TodoDetailDialog({ todo, onClose, onCommand }: { todo: Todo; onClose: () => void; onCommand?: () => void }) {
+  return <WorkspaceDialog title="待办详情" onClose={onClose} purpose="info" className="todo-dialog"
+    actions={onCommand && <Button label="用指令处理" variant="secondary" onClick={onCommand} />}>
     <dl className="todo-details">
       <div><dt>标题</dt><dd>{todo.title}</dd></div>
       <div><dt>完成时间</dt><dd><time dateTime={new Date(todo.dueAt).toISOString()}>{formatTodoDueAt(todo.dueAt)}</time></dd></div>
-      <div><dt>内容</dt><dd>{todo.content || '未填写内容'}</dd></div>
+      <div><dt>内容</dt><dd>{todo.content ? <RichTextContent value={todo.content} /> : '未填写内容'}</dd></div>
     </dl>
   </WorkspaceDialog>
 }

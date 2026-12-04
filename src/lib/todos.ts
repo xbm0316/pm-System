@@ -11,6 +11,7 @@ export interface Todo extends TodoFields {
   id: string
   createdAt?: number
   completedAt?: number
+  deletedAt?: number
 }
 
 const HOUR = 60 * 60 * 1000
@@ -62,11 +63,32 @@ export function workspaceTodoActions(update: (change: (current: Todo[]) => Todo[
     return updateTodos((current) => current.map((item) => item.id === id && item.completedAt === undefined ? { ...item, completedAt } : item))
   }
 
+  function reopenTodo(id: string) {
+    return updateTodos((current) => current.map((item) => {
+      if (item.id !== id || item.deletedAt !== undefined) return item
+      const { completedAt, ...reopened } = item
+      return reopened
+    }))
+  }
+
   function deleteTodo(id: string) {
     return updateTodos((current) => current.filter((item) => item.id !== id))
   }
 
-  return { saveTodo, completeTodo, deleteTodo }
+  function trashTodo(id: string) {
+    const deletedAt = Date.now()
+    return updateTodos((current) => current.map((item) => item.id === id ? { ...item, deletedAt } : item))
+  }
+
+  function restoreTodo(id: string) {
+    return updateTodos((current) => current.map((item) => {
+      if (item.id !== id) return item
+      const { deletedAt, ...restored } = item
+      return restored
+    }))
+  }
+
+  return { saveTodo, completeTodo, reopenTodo, deleteTodo, trashTodo, restoreTodo }
 }
 
 export function useTodoReminders(todos: Todo[]) {

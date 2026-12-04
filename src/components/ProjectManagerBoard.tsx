@@ -42,6 +42,7 @@ interface Props {
   openTaskId?: string | null
   onOpenTask?: (taskId: string) => void
   onCloseTask?: () => void
+  onCommandContext?: (projectId: string | null, taskId: string | null) => void
   view?: 'board' | 'retro' | 'knowledge' | 'meeting'
 }
 
@@ -80,7 +81,7 @@ function projectStatusClass(status: ProjectStatus) {
   return status === '调研中' ? 'research' : status === '已启动' ? 'reviewed' : status === '实施中' ? 'development' : status === '调试中' ? 'testing' : status === '验收中' ? 'reviewed' : status === '质保中' ? 'live' : 'complete'
 }
 
-export default function ProjectManagerBoard({ store, patchStore, spaceId, searchQuery = '', onRemindersChange, onReminders, openTaskId, onOpenTask, onCloseTask, view = 'board' }: Props) {
+export default function ProjectManagerBoard({ store, patchStore, spaceId, searchQuery = '', onRemindersChange, onReminders, openTaskId, onOpenTask, onCloseTask, onCommandContext, view = 'board' }: Props) {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(() => store.projects.find((project) => !project.archivedAt)?.id || null)
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null)
   const [showCreateProject, setShowCreateProject] = useState(false)
@@ -145,6 +146,8 @@ export default function ProjectManagerBoard({ store, patchStore, spaceId, search
   const activeRootProject = activeProject?.parentId ? projects.find((project) => project.id === activeProject.parentId) || null : activeProject
   const expandedRootProject = expandedProjectId ? rootProjects.find((project) => project.id === expandedProjectId) || null : null
   const activeTask = store.tasks.find((task) => task.id === detailTaskId) || null
+  const commandProjectId = activeTask?.projectId ?? activeProject?.id ?? null
+  useEffect(() => { onCommandContext?.(commandProjectId, activeTask?.id ?? null) }, [onCommandContext, commandProjectId, activeTask?.id])
   useEffect(() => { setProjectProgress(activeProject?.progress || 0) }, [activeProject?.id, activeProject?.progress])
   const reminders = useMemo(() => {
     const limit = Date.now() + 24 * 60 * 60 * 1000

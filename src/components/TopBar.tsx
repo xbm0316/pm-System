@@ -9,6 +9,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Heading, Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
+import * as stylex from '@stylexjs/stylex'
 import { useEffect, useRef, useState } from 'react'
 import { formatTodoDueAt, type Todo } from '../lib/todos'
 import Icon from './Icon'
@@ -16,6 +17,15 @@ import { richTextPlainText } from '../lib/richText'
 import type { OperationsView } from './OperationsCanvas'
 
 type Reminder = { id: string; kind: 'task' | 'issue' | 'requirement'; title: string; dueDate: string; taskId?: string; reqId?: string }
+
+const styles = stylex.create({
+  viewOption: {
+    paddingInline: {
+      default: 'var(--spacing-2)',
+      '@media (pointer: fine)': 'var(--spacing-1-5)',
+    },
+  },
+})
 
 interface Props {
   title: string
@@ -59,6 +69,8 @@ export default function TopBar({
   const outsideReminderFocus = useRef<HTMLElement | null>(null)
   const totalReminders = reminderCount + (todoReminders?.length ?? 0)
   const showReminders = Boolean(todoReminders || reminderItems.length || reminderCount)
+  const actionButtonSize = operationsView ? 'sm' : 'md'
+  const actionIconSize = operationsView ? 14 : 16
 
   useEffect(() => {
     if (!searchOpen) return
@@ -158,12 +170,13 @@ export default function TopBar({
   return (
     <header className={`app-topbar${workspaceTabs?.length ? ' app-topbar--workspace' : ''}${operationsView ? ' app-topbar--ops' : ''}`}>
       <div className="app-topbar__start">
-        <IconButton label={onBackToHome ? '返回工作空间' : '退出登录'} variant={operationsView ? 'primary' : 'secondary'} icon={<Icon name={onBackToHome ? 'arrowLeft' : 'logout'} size={16} />} onClick={onBackToHome || onLogout} />
+        <IconButton label={onBackToHome ? '返回工作空间' : '退出登录'} size={actionButtonSize} variant={operationsView ? 'primary' : 'secondary'}
+          icon={<Icon name={onBackToHome ? 'arrowLeft' : 'logout'} size={actionIconSize} />} onClick={onBackToHome || onLogout} />
         {!hideTitle && !workspaceTabs?.length && <Heading level={4}>{title}</Heading>}
-        {operationsView && onOperationsViewChange && <SegmentedControl label="显示方式" size="sm" value={operationsView}
+        {operationsView && onOperationsViewChange && <SegmentedControl label="显示方式" size="sm" value={operationsView} style={{ paddingBlock: 'var(--spacing-0-5)' }}
           onChange={(value) => onOperationsViewChange(value === 'list' ? 'list' : 'canvas')}>
-          <SegmentedControlItem value="canvas" label="画布" icon={<Icon name="panelLeft" size={14} />} />
-          <SegmentedControlItem value="list" label="列表" icon={<Icon name="grid" size={14} />} />
+          <SegmentedControlItem value="canvas" label="画布" icon={<Icon name="panelLeft" size={12} />} xstyle={styles.viewOption} />
+          <SegmentedControlItem value="list" label="列表" icon={<Icon name="grid" size={12} />} xstyle={styles.viewOption} />
         </SegmentedControl>}
       </div>
       {workspaceTabs && activeWorkspaceTab && onWorkspaceTabChange && <div className="app-topbar__tabs">
@@ -173,21 +186,22 @@ export default function TopBar({
       </div>}
       <div className="app-topbar__end">
         {showReminders && <div className="app-topbar__control" ref={reminderControl}>
-          <IconButton label="打开提醒" variant={operationsView ? 'primary' : 'secondary'} icon={<Icon name="bell" size={16} />} aria-haspopup="dialog" aria-expanded={reminderOpen}
+          <IconButton label="打开提醒" size={actionButtonSize} variant={operationsView ? 'primary' : 'secondary'} icon={<Icon name="bell" size={actionIconSize} />} aria-haspopup="dialog" aria-expanded={reminderOpen}
             onClick={() => {
               outsideReminderFocus.current = null
               setSearchOpen(false)
               setReminderOpen((open) => !open)
             }} />
-          <Drawer ref={reminderDrawer} label="提醒" side="end" width={400} hasScrim={false} isOpen={reminderOpen} onOpenChange={setReminderOpen}
-            className="app-topbar__floating-reminder" data-reminder-open={reminderOpen || undefined}>
+          <Drawer ref={reminderDrawer} label="提醒" side="end" width="var(--workspace-floating-drawer-width)" hasScrim={false} isOpen={reminderOpen} onOpenChange={setReminderOpen}
+            className="workspace-floating-drawer app-topbar__floating-reminder" data-floating-drawer-open={reminderOpen || undefined}>
             <DrawerHeader title="提醒" onOpenChange={setReminderOpen} hasDivider />
             {reminderContents()}
           </Drawer>
           {totalReminders > 0 && <span className="app-topbar__count"><Badge label={totalReminders > 9 ? '9+' : totalReminders} variant="neutral" /></span>}
         </div>}
         {onSearchChange && <div className="app-topbar__control" ref={searchWrap}>
-          <IconButton ref={searchButton} label="打开搜索" variant={operationsView ? 'primary' : 'secondary'} icon={<Icon name="search" size={16} />} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)} />
+          <IconButton ref={searchButton} label="打开搜索" size={actionButtonSize} variant={operationsView ? 'primary' : 'secondary'}
+            icon={<Icon name="search" size={actionIconSize} />} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)} />
           {searchOpen && <div className="app-topbar__floating app-topbar__search">
             <Card padding={2} elevation="med">
               <TextInput label={searchLabel} placeholder={`${searchLabel}…`} type="search" isLabelHidden hasAutoFocus hasClear width="100%" value={searchQuery} onChange={onSearchChange} />

@@ -102,6 +102,7 @@ export interface ProjectTask {
   id: string
   projectId: string
   name: string
+  assignee?: string
   content: string
   priority: Priority
   status: TaskStatus

@@ -82,19 +82,20 @@ html[data-astryx-theme] body {
 .app-topbar__floating { position: absolute; inset: calc(100% + var(--spacing-2)) 0 auto auto; z-index: 1; }
 .app-topbar__floating[hidden] { display: none; }
 .app-topbar__search { width: min(320px, calc(100vw - 2 * var(--spacing-4))); }
-.astryx-drawer.app-topbar__floating-reminder {
-  --reminder-drawer-inset: var(--spacing-4);
-  inset-block: var(--reminder-drawer-inset);
-  inset-inline-end: var(--reminder-drawer-inset);
+.astryx-drawer.workspace-floating-drawer {
+  --workspace-floating-drawer-width: 400px;
+  --workspace-floating-drawer-inset: var(--spacing-4);
+  inset-block: var(--workspace-floating-drawer-inset);
+  inset-inline-end: var(--workspace-floating-drawer-inset);
   height: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
-  transform: translateX(calc(100% + var(--reminder-drawer-inset)));
+  transform: translateX(calc(100% + var(--workspace-floating-drawer-inset)));
 }
-.astryx-drawer.app-topbar__floating-reminder[data-reminder-open] { transform: translateX(0); }
+.astryx-drawer.workspace-floating-drawer[data-floating-drawer-open] { transform: translateX(0); }
 @starting-style {
-  .astryx-drawer.app-topbar__floating-reminder[data-reminder-open] {
-    transform: translateX(calc(100% + var(--reminder-drawer-inset)));
+  .astryx-drawer.workspace-floating-drawer[data-floating-drawer-open] {
+    transform: translateX(calc(100% + var(--workspace-floating-drawer-inset)));
   }
 }
 

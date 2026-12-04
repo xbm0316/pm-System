@@ -1,0 +1,320 @@
+.todo-command-launcher {
+  --mascot-hit-size: 82px;
+  position: fixed;
+  inset-inline-end: var(--spacing-4);
+  inset-block-end: calc(max(var(--spacing-4), env(safe-area-inset-bottom)) + var(--todo-command-zoom-clearance, 0px));
+  z-index: 20;
+}
+
+.todo-command-launcher[data-positioned] {
+  inset: 0 auto auto 0;
+  transform: translate3d(
+    clamp(0px, var(--mascot-x), calc(100dvw - var(--mascot-hit-size))),
+    clamp(0px, var(--mascot-y), calc(100dvh - var(--mascot-hit-size))), 0
+  );
+}
+
+.todo-command-launcher > button {
+  inline-size: var(--mascot-hit-size);
+  block-size: var(--mascot-hit-size);
+  padding: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.todo-command-launcher[data-dragging] > button { cursor: grabbing; }
+
+.todo-command-mascot {
+  /* Keep the artwork palette local so the surrounding controls still use the workspace theme. */
+  --mascot-eye-color: #080808eb;
+  --mascot-eye-fringe: #ccff0073;
+  position: relative;
+  display: block;
+  flex: none;
+  inline-size: var(--mascot-hit-size);
+  block-size: var(--mascot-hit-size);
+  isolation: isolate;
+  transform: scale(0.84);
+  pointer-events: none;
+}
+
+.todo-command-mascot__follow,
+.todo-command-mascot__pose,
+.todo-command-mascot__float {
+  position: absolute;
+  inset: 0;
+}
+
+.todo-command-mascot__follow {
+  transform: translate3d(var(--mascot-body-x, 0px), var(--mascot-body-y, 0px), 0);
+}
+
+.todo-command-mascot__pose { transition: transform 220ms ease, filter 220ms ease; }
+
+.todo-command-mascot__float {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  animation: todo-mascot-float 4.8s ease-in-out infinite;
+}
+
+.todo-command-mascot__aura {
+  position: absolute;
+  inline-size: 98px;
+  block-size: 98px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(204 255 0 / 42%), rgb(0 255 204 / 18%) 38%, transparent 72%);
+  filter: blur(12px);
+  animation: todo-mascot-breathe 2.2s ease-in-out infinite alternate;
+}
+
+.todo-command-mascot__layer {
+  position: absolute;
+  inline-size: var(--mascot-layer-size);
+  block-size: var(--mascot-layer-size);
+  mix-blend-mode: screen;
+  filter: blur(4px);
+  will-change: transform;
+  animation:
+    todo-mascot-morph var(--mascot-morph-time) ease-in-out infinite var(--mascot-layer-direction, normal),
+    todo-mascot-spin var(--mascot-spin-time) linear infinite var(--mascot-layer-direction, normal);
+}
+
+.todo-command-mascot__layer--lime {
+  --mascot-layer-size: 74px;
+  --mascot-morph-time: 4s;
+  --mascot-spin-time: 6s;
+  border-radius: 60% 40% 35% 65% / 60% 35% 65% 40%;
+  background: linear-gradient(45deg, #ccff00d1, #00ffaa85);
+}
+
+.todo-command-mascot__layer--purple {
+  --mascot-layer-size: 70px;
+  --mascot-morph-time: 5s;
+  --mascot-spin-time: 7.2s;
+  --mascot-layer-direction: reverse;
+  border-radius: 35% 60% 65% 40% / 50% 60% 35%;
+  background: linear-gradient(45deg, #a020f0b8, #ff00807f);
+}
+
+.todo-command-mascot__layer--cyan {
+  --mascot-layer-size: 78px;
+  --mascot-morph-time: 3.6s;
+  --mascot-spin-time: 4.8s;
+  border-radius: 65% 35% 50% 50% / 35% 35% 65% 65%;
+  background: linear-gradient(45deg, #00d4ffbd, #ccff0094);
+}
+
+.todo-command-mascot__core {
+  position: absolute;
+  inline-size: 46px;
+  block-size: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(255 255 255 / 96%), rgb(204 255 0 / 86%) 30%, rgb(0 255 200 / 36%) 62%, transparent);
+  filter: blur(4px);
+  animation: todo-mascot-core 2.2s ease-in-out infinite alternate;
+}
+
+.todo-command-mascot__gaze {
+  position: absolute;
+  z-index: 2;
+  transform: translate3d(var(--mascot-gaze-x, 0px), var(--mascot-gaze-y, 0px), 0);
+  will-change: transform;
+}
+
+.todo-command-mascot__eyes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  will-change: transform;
+  animation: todo-mascot-breathe 2.2s ease-in-out infinite alternate;
+  transition: opacity 400ms ease, filter 400ms ease;
+}
+
+.todo-command-mascot__eyes i {
+  inline-size: 7px;
+  block-size: 12px;
+  border-radius: 50%;
+  background: var(--mascot-eye-color);
+  box-shadow: inset 0 1px 2px #000000e0, 0 0 4px var(--mascot-eye-fringe);
+  transition: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition-property: width, height, transform, opacity, border-radius, box-shadow;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .todo-command-launcher:not([data-pressed]) > button:hover .todo-command-mascot__pose {
+    transform: scale(1.08);
+    filter: brightness(1.08);
+  }
+}
+
+.todo-command-launcher[data-expression='sleepy'] .todo-command-mascot__eyes {
+  opacity: 0.54;
+  filter: saturate(0.8);
+  transition-duration: 700ms;
+}
+
+.todo-command-launcher[data-expression='sleepy'] .todo-command-mascot__eyes i {
+  block-size: 4px;
+  transform: translateY(5px) scale(1.35, 0.62);
+  border-radius: 50% 50% 40% 40%;
+  opacity: 0.35;
+  box-shadow: inset 0 1px 2px #000000e5, 0 0 3px #ccff004d;
+  transition-duration: 650ms;
+}
+
+.todo-command-launcher[data-expression='surprised'] .todo-command-mascot__eyes i {
+  inline-size: 9px;
+  block-size: 14px;
+  transform: scale(1.1);
+  box-shadow: inset 0 1.5px 3px #000000e5, 0 0 8px #ccff00b3;
+}
+
+.todo-command-launcher[data-expression='dizzy'] .todo-command-mascot__eyes { gap: 12px; }
+.todo-command-launcher[data-expression='dizzy'] .todo-command-mascot__eyes i { block-size: 9px; }
+.todo-command-launcher[data-expression='dizzy'] .todo-command-mascot__eyes i:first-child { transform: translateY(-3px) rotate(25deg) scale(0.94); }
+.todo-command-launcher[data-expression='dizzy'] .todo-command-mascot__eyes i:nth-child(2) { transform: translateY(3px) rotate(-25deg) scale(0.94); }
+
+.todo-command-launcher[data-pressed] .todo-command-mascot__pose { transform: scale(0.92); }
+.todo-command-launcher[data-pressed] :is(.todo-command-mascot__follow, .todo-command-mascot__gaze) { transform: none; }
+.todo-command-launcher[data-pressed] .todo-command-mascot__eyes { opacity: 1; filter: none; }
+.todo-command-launcher[data-pressed] .todo-command-mascot__eyes i {
+  block-size: 3px;
+  border-radius: 10px 10px 0 0;
+  transform: translateY(2px) scaleX(1.3);
+  opacity: 1;
+  box-shadow: inset 0 0.5px 1px #000c, 0 0 5px #ccff00b3;
+}
+
+.todo-command-launcher[data-blink]:not([data-pressed]) .todo-command-mascot__eyes i,
+.todo-command-mascot[data-reaction='success'] .todo-command-mascot__eyes i { animation: todo-mascot-blink 180ms ease-in-out; }
+
+.todo-command-launcher:is([data-dragging], [data-motion-paused], [data-command-open]) .todo-command-mascot span {
+  animation-play-state: paused;
+}
+
+.todo-command-launcher[data-command-open]:not([data-motion-paused], [data-dragging]) .todo-command-mascot[data-reaction='saving'] .todo-command-mascot__float {
+  animation-duration: 780ms;
+  animation-play-state: running;
+}
+
+.todo-command-launcher[data-command-open]:not([data-motion-paused]) .todo-command-mascot[data-reaction='success'] .todo-command-mascot__eyes i {
+  animation-play-state: running;
+}
+
+@keyframes todo-mascot-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes todo-mascot-breathe {
+  from { opacity: 0.84; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1.06); }
+}
+
+@keyframes todo-mascot-core {
+  from { transform: scale(0.86); filter: blur(6px) hue-rotate(0deg); opacity: 0.82; }
+  to { transform: scale(1.16); filter: blur(8px) hue-rotate(90deg); opacity: 1; }
+}
+
+@keyframes todo-mascot-morph {
+  0%, 100% { transform: scale(1); }
+  33% { transform: scale(0.93, 1.07) skew(4deg, -3deg); }
+  66% { transform: scale(1.07, 0.93) skew(-4deg, 3deg); }
+}
+
+@keyframes todo-mascot-spin {
+  from { rotate: 0deg; }
+  to { rotate: 360deg; }
+}
+
+@keyframes todo-mascot-blink {
+  50% { transform: scaleY(0.1); }
+}
+
+.workspace-frame[data-todo-canvas] .todo-command-launcher {
+  --todo-command-zoom-clearance: calc(2rem + var(--spacing-2));
+}
+
+.astryx-drawer.todo-command-drawer {
+  background: var(--color-background-popover);
+}
+
+.todo-command-panel {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+.todo-command-header { flex: none; padding: var(--spacing-3) var(--spacing-4); }
+.todo-command-context { flex: none; padding: 0 var(--spacing-4); }
+
+.todo-command-history {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  padding: var(--spacing-4) var(--spacing-4) var(--spacing-3);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.todo-command-welcome {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--spacing-4);
+  min-block-size: 100%;
+  padding-block-end: var(--spacing-5);
+  text-align: center;
+}
+
+.todo-command-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-2);
+}
+
+.todo-command-examples > button { border-radius: var(--radius-full); }
+.todo-command-message { align-self: end; max-inline-size: 90%; white-space: pre-wrap; }
+
+.todo-command-compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  flex: none;
+  gap: var(--spacing-2);
+  margin: var(--spacing-2) var(--spacing-3) max(var(--spacing-3), env(safe-area-inset-bottom));
+  padding: var(--spacing-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+}
+
+.todo-command-compose:has(textarea:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.todo-command-input,
+.todo-command-input:is(:hover, :focus-within),
+.todo-command-input textarea:focus-visible {
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.todo-command-input textarea { resize: none; }
+.todo-command-send.astryx-button { border-radius: var(--radius-full); }
+
+@media (prefers-reduced-motion: reduce) {
+  .todo-command-launcher,
+  .todo-command-mascot,
+  .todo-command-mascot span,
+  .todo-command-mascot__eyes i { animation: none !important; transition: none; }
+}

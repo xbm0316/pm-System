@@ -116,7 +116,7 @@ export async function updateRequirementStatus(id: string, status: RequirementSta
   if (error) throw new Error(error.message)
 }
 
-export async function updateRequirement(id: string, patch: Partial<Requirement>) {
+export async function updateRequirement(id: string, patch: Partial<Requirement>, expected?: Requirement) {
   const payload: Record<string, unknown> = {}
   if (patch.version !== undefined) payload.version = patch.version
   if (patch.name !== undefined) payload.name = patch.name
@@ -126,6 +126,24 @@ export async function updateRequirement(id: string, patch: Partial<Requirement>)
   if (patch.launchDate !== undefined) payload.launch_date = patch.launchDate || null
   if (patch.competitorIds !== undefined) payload.competitor_ids = patch.competitorIds || null
   if (!Object.keys(payload).length) return
+  if (expected) {
+    const before: Record<string, unknown> = {
+      name: expected.name, content: expected.content, priority: expected.priority,
+      status: expected.status, launch_date: expected.launchDate || null,
+    }
+    let write = supabase.from('requirements').update(payload).eq('id', id).eq('space_id', expected.spaceId)
+    for (const column of Object.keys(payload)) {
+      const value = before[column]
+      if (value === undefined) throw new Error('指令暂不支持修改该字段。')
+      if (value === null) write = write.is(column, null)
+      else if (column === 'content' && value === '') write = write.or('content.is.null,content.eq.""')
+      else write = write.eq(column, value)
+    }
+    const { data, error } = await write.select('id').maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data) throw new Error('需求已变更，请刷新后重试。')
+    return
+  }
   const { error } = await supabase.from('requirements').update(payload).eq('id', id).select('id').single()
   if (error && Object.prototype.hasOwnProperty.call(payload, 'competitor_ids')) {
     const fallback = { ...payload }
@@ -168,9 +186,18 @@ export async function insertCompetitor(c: Competitor) {
   if (error) throw new Error(error.message)
 }
 
-export async function updateCompetitor(id: string, patch: Partial<Pick<Competitor, 'name' | 'url' | 'description'>>) {
-  const { error } = await supabase.from('competitors').update({ ...patch, url: patch.url ?? null }).eq('id', id).select('id').single()
+export async function updateCompetitor(id: string, patch: Partial<Pick<Competitor, 'name' | 'url' | 'description'>>, expected?: Competitor) {
+  const payload = { ...patch, ...(patch.url !== undefined ? { url: patch.url || null } : {}) }
+  let write = supabase.from('competitors').update(payload).eq('id', id)
+  if (expected) {
+    write = write.eq('space_id', expected.spaceId)
+    if (patch.name !== undefined) write = write.eq('name', expected.name)
+    if (patch.description !== undefined) write = expected.description ? write.eq('description', expected.description) : write.or('description.is.null,description.eq.""')
+    if (patch.url !== undefined) write = expected.url ? write.eq('url', expected.url) : write.or('url.is.null,url.eq.""')
+  }
+  const { data, error } = await write.select('id').maybeSingle()
   if (error) throw new Error(error.message)
+  if (!data) throw new Error('竞品已变更，请刷新后重试。')
 }
 
 export async function deleteCompetitorRow(id: string) {

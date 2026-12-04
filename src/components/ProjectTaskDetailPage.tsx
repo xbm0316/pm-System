@@ -46,6 +46,7 @@ export default function ProjectTaskDetailPage({ spaceId, projectName, task, issu
   const [openIssueId, setOpenIssueId] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [draftName, setDraftName] = useState(task.name)
+  const [draftAssignee, setDraftAssignee] = useState<string>()
   const [draftContent, setDraftContent] = useState(task.content)
   const [draftStartDate, setDraftStartDate] = useState(task.startDate || '')
   const [draftEndDate, setDraftEndDate] = useState(task.endDate || '')
@@ -61,6 +62,7 @@ export default function ProjectTaskDetailPage({ spaceId, projectName, task, issu
 
   useEffect(() => {
     setDraftName(task.name)
+    setDraftAssignee(undefined)
     setDraftContent(task.content)
     setDraftStartDate(task.startDate || '')
     setDraftEndDate(task.endDate || '')
@@ -74,17 +76,19 @@ export default function ProjectTaskDetailPage({ spaceId, projectName, task, issu
       pathSegments: ['项目', projectName || task.projectId, '任务', name],
     }, (attachments) => onUpdateTask(task.id, {
       name,
+      ...(draftAssignee !== undefined ? { assignee: draftAssignee.trim() } : {}),
       content: draftContent.trim(),
       startDate: draftStartDate,
       endDate: draftEndDate,
       ...(attachments.length ? { attachments: [...(task.attachments || []), ...attachments] } : {}),
     }))
-    if (saved) setEditing(false)
+    if (saved) { setDraftAssignee(undefined); setEditing(false) }
   }
 
   function cancelEditing() {
     if (attachmentDraft.saving) return
     setDraftName(task.name)
+    setDraftAssignee(undefined)
     setDraftContent(task.content)
     setDraftStartDate(task.startDate || '')
     setDraftEndDate(task.endDate || '')
@@ -142,6 +146,10 @@ export default function ProjectTaskDetailPage({ spaceId, projectName, task, issu
             <div className="project-task-content__toolbar">
               {!editing ? <IconButton label="编辑任务" variant="ghost" size="sm" icon={<Icon name="edit" size={15} />} type="button" onClick={() => setEditing(true)} /> : <><IconButton label="保存任务" variant="ghost" size="sm" icon={<Icon name="check" size={15} />} type="button" isLoading={attachmentDraft.saving} onClick={() => void saveTask()} /><IconButton label="取消编辑" variant="ghost" size="sm" icon={<Icon name="close" size={15} />} type="button" isDisabled={attachmentDraft.saving} onClick={cancelEditing} /></>}
             </div>
+            <section className="project-task-section">
+              <div className="project-task-section__label">负责人</div>
+              {editing ? <TextInput label="负责人" value={draftAssignee ?? task.assignee ?? ''} isLabelHidden width="100%" onChange={setDraftAssignee} /> : <div className="project-task-section__text">{task.assignee || '未设置'}</div>}
+            </section>
             <section className="project-task-section">
               <div className="project-task-section__label">任务标题</div>
               {editing ? <TextInput label="任务名称" value={draftName} isLabelHidden width="100%" onChange={setDraftName} /> : <div className="project-task-section__title">{task.name}</div>}
