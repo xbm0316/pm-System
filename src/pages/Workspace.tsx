@@ -129,8 +129,8 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
     }).catch(() => setProductWriteError('无法同步需求状态，请重试'))
   }
 
-  async function addRequirement(item: Requirement) {
-    await insertRequirement(item)
+  async function addRequirement(item: Requirement, requireLaunchDate = false) {
+    await insertRequirement(item, requireLaunchDate)
     setRequirements((prev) => [...prev, item])
     revealNewCard(`requirement:${item.id}`)
   }
@@ -146,7 +146,7 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
   }
 
   async function updateCompetitorFields(id: string, patch: Partial<Competitor>, expected?: Competitor) {
-    await updateCompetitor(id, { name: patch.name, url: patch.url, description: patch.description }, expected)
+    await updateCompetitor(id, { name: patch.name, url: patch.url, description: patch.description, createdAt: patch.createdAt }, expected)
     setCompetitors((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item))
   }
 
@@ -197,11 +197,12 @@ export default function Workspace({ space, workspaceKey, onBackToHome }: Props) 
   const commandScope = activeTopTab === 'workbench' ? `${activeTopTab}:${taskCommandContext?.projectId ?? ''}` : activeTopTab
   const commandTarget = commandRequest?.scope === commandScope ? commandRequest.id : undefined
   const recordCommands = workspaceRecordCommands(activeTopTab, {
-    requirements, competitors, projects, operations, campaignStatuses,
+    spaceId: space.id, requirements, competitors, projects, operations, campaignStatuses,
     selectedProject: projects.projects.find((project) => project.id === taskCommandContext?.projectId && !project.archivedAt),
     selectedTask: taskCommandContext?.taskId,
     selectedRequirement: commandTarget,
     saveRequirement: updateRequirementFields, saveCompetitor: updateCompetitorFields, patchProjects, patchOperations,
+    addRequirement: (item) => addRequirement(item, true), addCompetitor, deleteRequirement, deleteCompetitor,
     open: (record) => {
       if (activeTopTab === 'req') { setDetailTarget(record.id); return }
       if (activeTopTab === 'workbench') { setOpenTaskId(record.id); return }

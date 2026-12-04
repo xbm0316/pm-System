@@ -9,15 +9,14 @@ import { Heading, Text } from '@astryxdesign/core/Text'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { appendPlainTextToRichText, richTextPlainText } from '../lib/richText'
-import { parseRecordCommand, type RecordCommandScope, type RecordEdit } from '../lib/recordCommands'
-import { matchTodoTitle, parseTodoCommand, type TodoCommand } from '../lib/todoCommands'
+import { commandExamples, commandTime, dateValue, parseRecordCommand, type CommandRecord, type RecordCommandScope, type RecordEdit } from '../lib/recordCommands'
+import { commandDay } from '../lib/todoDates'
 import { formatTodoDueAt, getTodoStatus, todoStatuses, workspaceTodoActions, type Todo } from '../lib/todos'
 import Icon from './Icon'
 import TodoCommandLauncher from './TodoCommandLauncher'
 import './todo-command.css'
 
-type Change = Extract<TodoCommand, { kind: 'change' }>['change']
-type Selection = { kind: 'todo'; change: Change } | { kind: 'record'; edit: RecordEdit }
+type Selection = { kind: 'delete' } | { kind: 'edit'; edit: RecordEdit }
 type CandidateChoice = { ids: string[]; selection: Selection }
 
 type Turn = {
@@ -25,7 +24,7 @@ type Turn = {
   command?: string
   reply?: string
   error?: boolean
-  results?: { ids: string[]; trash: boolean }
+  results?: string[]
   undo?: string
 }
 
@@ -41,14 +40,8 @@ interface Props {
   module?: RecordCommandScope
 }
 
-const examples = [
-  { label: '查看今日待办', command: '今天有哪些事要做？' },
-  { label: '新增待办', command: '我今天要完成的事情是：核对退款流程' },
-  { label: '修改截止时间', command: '把「核对退款流程」改到周五 17:00' },
-  { label: '查看回收站', command: '查看回收站' },
-]
+const todoScope = { noun: '待办', aliases: ['待办事项'] }
 const resultLimit = 12
-const dateError = '没有识别出截止时间。可用「明天下午四点」或「2026-12-08 16:00」。'
 
 function TodoCommandComposer({ open, label, saving, suggestion, onSubmit }: {
   open: boolean; label: string; saving: boolean; suggestion: { command: string } | null; onSubmit: (command: string) => void
@@ -81,6 +74,7 @@ function TodoCommandComposer({ open, label, saving, suggestion, onSubmit }: {
 
 export default function TodoCommandDialog({ workspaceKey, todos, visible, target, onOpen, onClose, onOpenDetails, actions, module }: Props) {
   const [suggestion, setSuggestion] = useState<{ command: string } | null>(null)
+  const [showGuide, setShowGuide] = useState(false)
   const [turns, setTurns] = useState<Turn[]>([])
   const [choice, setChoice] = useState<CandidateChoice | null>(null)
   const [saving, setSaving] = useState(false)
@@ -94,6 +88,8 @@ export default function TodoCommandDialog({ workspaceKey, todos, visible, target
   const panelId = useId()
   const open = visible && target !== undefined
   const label = module?.label ?? '待办指令'
+  const noun = module?.noun ?? todoScope.noun
+  const examples = commandExamples(noun, noun === todoScope.noun ? '截止时间' : '名称', noun === todoScope.noun ? '明天' : '新名称', !module || module.canFilterPending)
   const todoById = useMemo(() => new Map(todos.map((item) => [item.id, item])), [todos])
   const recordsById = useMemo(() => new Map(module?.records.map((item) => [item.id, item])), [module?.records])
   const selected = target ? todoById.get(target) : undefined
@@ -105,8 +101,8 @@ export default function TodoCommandDialog({ workspaceKey, todos, visible, target
 
   useLayoutEffect(() => {
     const log = history.current
-    if (open && log) log.scrollTop = log.scrollHeight
-  }, [open, turns, choice])
+    if (open && log) log.scrollTop = showGuide ? 0 : log.scrollHeight
+  }, [open, turns, choice, showGuide])
 
   function addTurn(command?: string) {
     const id = ++nextTurn.current
@@ -149,142 +145,127 @@ export default function TodoCommandDialog({ workspaceKey, todos, visible, target
       if (undo) setTurns((previous) => previous.map((item) => item.undo === undo ? { ...item, undo: undefined } : item))
       reply(turn, { reply: message, undo })
     } catch (error) {
-      reply(turn, { reply: module && error instanceof Error ? error.message : '保存未完成。请检查最新的待办数据后重试。', error: true })
+      reply(turn, { reply: error instanceof Error && error.message !== 'save failed' ? error.message : '保存未完成，请检查最新数据后重试。', error: true })
     } finally {
       busy.current = false
       setSaving(false)
     }
   }
 
-  function applyChange(turn: number, id: string, change: Change) {
+  function applySelection(turn: number, id: string, selection: Selection) {
     setChoice(null)
+    if (module) {
+      const record = recordsById.get(id)
+      if (!record) return reply(turn, { reply: '这条记录已变更，请重新查询。', error: true })
+      if (selection.kind === 'delete') return void save(turn, async () => { await module.remove(id); return true }, '已删除「' + record.title + '」。')
+      return void save(turn, async () => { await module.apply(id, selection.edit); return true }, '已修改「' + record.title + '」的' + selection.edit.field + '。')
+    }
     const item = todoById.get(id)
-    if (!item || (item.deletedAt !== undefined) !== (change.kind === 'restore')) return reply(turn, { reply: '这条待办已变更。请重新查询后再试。', error: true })
-    const title = `「${item.title}」`
-    switch (change.kind) {
-      case 'trash': return void save(turn, () => actions.trashTodo(id), `已将${title}移入回收站。`, id)
-      case 'restore': return void save(turn, () => actions.restoreTodo(id), `已恢复${title}。`)
-      case 'complete': return item.completedAt === undefined
-        ? void save(turn, () => actions.completeTodo(id), `已完成${title}。`)
-        : reply(turn, { reply: `${title}已经完成。` })
-      case 'reopen': return item.completedAt !== undefined
-        ? void save(turn, () => actions.reopenTodo(id), `已将${title}标为未完成。`)
-        : reply(turn, { reply: `${title}当前未完成。` })
-      case 'reschedule': {
-        const { dueAt } = change
-        if (dueAt === undefined) return reply(turn, { reply: dateError, error: true })
-        return void save(turn, () => actions.saveTodo({ title: item.title, content: item.content, dueAt }, id), `已将${title}的截止时间改为 ${formatTodoDueAt(dueAt)}。`)
-      }
-      case 'rename': return void save(turn, () => actions.saveTodo({ title: change.text, content: item.content, dueAt: item.dueAt }, id), `已将${title}改名为「${change.text}」。`)
-      case 'append':
-      case 'replace': {
-        return void save(turn, () => actions.saveTodo({
-          title: item.title, dueAt: item.dueAt,
-          content: appendPlainTextToRichText(change.kind === 'append' ? item.content : '', change.text),
-        }, id), change.kind === 'append' ? `已补充${title}的内容。` : `已替换${title}的内容。`)
+    if (!item || item.deletedAt !== undefined) return reply(turn, { reply: '这条待办已变更，请重新查询。', error: true })
+    const title = '「' + item.title + '」'
+    if (selection.kind === 'delete') return void save(turn, () => actions.trashTodo(id), '已将' + title + '移入回收站。', id)
+
+    const { field, text } = selection.edit
+    if (field === '状态') {
+      if (text === '已完成' || text === '完成') return void save(turn, () => actions.completeTodo(id), '已完成' + title + '。')
+      if (text === '未完成') return void save(turn, () => actions.reopenTodo(id), '已将' + title + '标为未完成。')
+      return reply(turn, { reply: '状态可填写「已完成」或「未完成」。', error: true })
+    }
+    if (['时间', '日期', '截止时间', '截止日期'].includes(field)) {
+      try {
+        const dueAt = commandTime(text).at
+        return void save(turn, () => actions.saveTodo({ title: item.title, content: item.content, dueAt }, id), '已将' + title + '的截止时间改为 ' + formatTodoDueAt(dueAt) + '。')
+      } catch (error) {
+        return reply(turn, { reply: error instanceof Error ? error.message : '时间格式有误。', error: true })
       }
     }
+    if (field === '名称' || field === '标题') {
+      return void save(turn, () => actions.saveTodo({ title: text, content: item.content, dueAt: item.dueAt }, id), '已将' + title + '改名为「' + text + '」。')
+    }
+    if (field === '内容' || field === '正文') {
+      return void save(turn, () => actions.saveTodo({ title: item.title, content: appendPlainTextToRichText('', text), dueAt: item.dueAt }, id), '已更新' + title + '的内容。')
+    }
+    return reply(turn, { reply: '待办可修改名称、内容、截止时间和状态。', error: true })
+  }
+
+  function restoreTodo(id: string) {
+    if (busy.current) return
+    const item = todoById.get(id)
+    if (item?.deletedAt === undefined) return
+    const turn = addTurn()
+    void save(turn, () => actions.restoreTodo(id), '已恢复「' + item.title + '」。')
   }
 
   function submit(command: string) {
     if (busy.current) return
-    const now = Date.now()
     const turn = addTurn(command)
     setSuggestion(null)
     setChoice(null)
-    if (module) {
-      const intent = parseRecordCommand(command, module)
-      if (!intent) return reply(turn, { reply: `没识别出这条${label}。可以试试「查看${module.noun}」或下方的编辑示例。`, error: true })
+    setShowGuide(false)
+    const intent = parseRecordCommand(command, module ?? todoScope)
+    if (!intent) {
+      setShowGuide(true)
+      return reply(turn, { reply: '请按弹窗里的句式填写指令。', error: true })
+    }
+
+    try {
+      if (intent.kind === 'create') {
+        const { at } = commandTime(intent.time)
+        const message = '已新增「' + intent.title + '」。'
+        if (module) return void save(turn, async () => { await module.create(intent.title, at); return true }, message)
+        return void save(turn, () => actions.saveTodo({ title: intent.title, content: '', dueAt: at }),
+          '已新增「' + intent.title + '」，截止 ' + formatTodoDueAt(at) + '。')
+      }
+
+      const records = module?.records ?? todos.filter((item) => item.deletedAt === undefined).map((item): CommandRecord => ({
+        id: item.id, title: item.title, time: item.dueAt, pending: item.completedAt === undefined,
+        searchable: () => richTextPlainText(item.content),
+      }))
       if (intent.kind === 'query') {
-        const search = intent.term.toLocaleLowerCase('zh-CN')
-        const matches = search ? module.records.filter((row) => {
-          if (`${row.title} ${row.detail ?? ''}`.toLocaleLowerCase('zh-CN').includes(search)) return true
-          const content = typeof row.searchable === 'function' ? row.searchable() : row.searchable
-          return content?.toLocaleLowerCase('zh-CN').includes(search)
-        }) : module.records
-        const exact = matches.filter((row) => row.title.toLocaleLowerCase('zh-CN') === search)
-        const target = exact.length ? exact : matches
-        if (intent.open && search && target.length === 1) {
-          const item = target[0]
-          reply(turn, { reply: `已打开「${item.title}」。` })
-          close(false)
-          module.open(item)
-          return
+        if (intent.pending && module && !module.canFilterPending) {
+          return reply(turn, { reply: '当前模块没有完成状态，请按名称或时间查看。', error: true })
         }
-        return replyResults(turn, matches.map((row) => row.id))
+        const time = intent.time ? commandTime(intent.time) : undefined
+        const day = time && commandDay(time.at)
+        const calendarDate = time && dateValue(time.at)
+        const term = intent.term.toLowerCase()
+        const matches = records.filter((record) => {
+          if (intent.pending && !record.pending) return false
+          if (time && day) {
+            const recorded = record.time
+            if (typeof recorded === 'string') {
+              if (recorded.slice(0, 10) !== calendarDate) return false
+            } else if (recorded === undefined || (time.dayOnly
+              ? recorded < day[0] || recorded >= day[1]
+              : recorded < time.at || recorded >= time.at + 60_000)) return false
+          }
+          if (!term || record.title.toLowerCase().includes(term) || record.detail?.toLowerCase().includes(term)) return true
+          const body = typeof record.searchable === 'function' ? record.searchable() : record.searchable
+          return body?.toLowerCase().includes(term) ?? false
+        })
+        return replyResults(turn, matches.map((record) => record.id))
       }
-      const { matches } = matchTodoTitle(module.records, intent.target, module.currentId)
-      if (!matches.length) return reply(turn, { reply: `在当前模块找不到「${intent.target}」。`, error: true })
-      const selection = { kind: 'record' as const, edit: intent.edit }
+
+      const title = intent.target.toLowerCase()
+      const matches = records.filter((record) => record.title.toLowerCase() === title)
+      if (!matches.length) return reply(turn, { reply: '找不到标题为「' + intent.target + '」的' + noun + '。', error: true })
+      const selection: Selection = intent.kind === 'delete' ? { kind: 'delete' } : { kind: 'edit', edit: intent.edit }
       if (matches.length === 1) return applySelection(turn, matches[0].id, selection)
-      selectCandidate(turn, matches, selection)
-      return
+      setChoice({ ids: matches.slice(0, resultLimit).map((record) => record.id), selection })
+      return reply(turn, { reply: '有多条同名' + noun + '，请选择要操作的记录。' })
+    } catch (error) {
+      return reply(turn, { reply: error instanceof Error ? error.message : '指令执行未完成。', error: true })
     }
-
-    const parsed = parseTodoCommand(command, now)
-    if (!parsed) return reply(turn, { reply: '没识别出这条指令。试试「我今天要完成的事情是：发报价单」或「今天有哪些事要做？」。', error: true })
-
-    if (parsed.kind === 'create') {
-      const { dueAt, title } = parsed
-      if (dueAt === undefined) return reply(turn, { reply: dateError, error: true })
-      return void save(turn, () => actions.saveTodo({ title, content: '', dueAt }), `已新增「${title}」，截止 ${formatTodoDueAt(dueAt)}。`)
-    }
-
-    const available = todos.filter((item) => (item.deletedAt !== undefined) === (parsed.kind === 'query' ? parsed.filter === 'trash' : parsed.change.kind === 'restore'))
-    if (parsed.kind === 'query') {
-      const term = parsed.term.toLocaleLowerCase('zh-CN')
-      const results = available.filter((item) => {
-        if (parsed.filter === 'open' && item.completedAt !== undefined) return false
-        if (parsed.filter === 'done' && item.completedAt === undefined) return false
-        if (parsed.filter === 'overdue' && getTodoStatus(item, now) !== 'overdue') return false
-        if (parsed.dueDay && (item.dueAt < parsed.dueDay[0] || item.dueAt >= parsed.dueDay[1])) return false
-        return !term || item.title.toLocaleLowerCase('zh-CN').includes(term) || richTextPlainText(item.content).toLocaleLowerCase('zh-CN').includes(term)
-      }).sort((a, b) => (b.deletedAt ?? b.createdAt ?? 0) - (a.deletedAt ?? a.createdAt ?? 0))
-      if (parsed.open && parsed.term) {
-        const { matches } = matchTodoTitle(results, parsed.term)
-        const target = matches.length ? matches : results
-        if (target.length === 1) {
-          const item = target[0]
-          reply(turn, { reply: `已打开「${item.title}」。` })
-          close(false)
-          onOpenDetails(item.id)
-          return
-        }
-      }
-      return replyResults(turn, results.map((item) => item.id), parsed.filter === 'trash')
-    }
-
-    const { matches, exact } = matchTodoTitle(available, parsed.target, selectedId)
-    if (!matches.length) return reply(turn, { reply: `找不到「${parsed.target}」。可以输入待办标题，或从待办详情打开指令框。`, error: true })
-    if (exact && matches.length === 1) return applyChange(turn, matches[0].id, parsed.change)
-    selectCandidate(turn, matches, { kind: 'todo', change: parsed.change })
   }
 
-  function replyResults(turn: number, ids: string[], trash = false) {
-    const noun = module?.noun ?? '待办'
+  function replyResults(turn: number, ids: string[]) {
     const count = ids.length
-    const message = count === 0 ? `没有符合条件的${noun}。` : `找到 ${count} 条${noun}${count > resultLimit ? `，显示前 ${resultLimit} 条` : ''}。`
-    reply(turn, { reply: message, results: { ids: ids.slice(0, resultLimit), trash } })
+    const message = count === 0 ? '没有符合条件的' + noun + '。'
+      : '找到 ' + count + ' 条' + noun + (count > resultLimit ? '，显示前 ' + resultLimit + ' 条' : '') + '。'
+    reply(turn, { reply: message, results: ids.slice(0, resultLimit) })
   }
 
-  function selectCandidate(turn: number, matches: { id: string }[], selection: Selection) {
-    setChoice({ ids: matches.slice(0, resultLimit).map((item) => item.id), selection })
-    reply(turn, { reply: `你指的是哪条${module?.noun ?? '待办'}？` })
-  }
-
-  function applySelection(turn: number, id: string, selection: Selection) {
-    if (selection.kind === 'todo') return applyChange(turn, id, selection.change)
-    if (!module) return
-    setChoice(null)
-    const item = recordsById.get(id)
-    if (!item) return reply(turn, { reply: '这条记录已变更。请重新查询后再试。', error: true })
-    const edit = selection.edit
-    const message = edit.field === '追加内容' ? `已补充「${item.title}」的内容。`
-      : `已更新「${item.title}」的${edit.field === '改期' ? '日期' : edit.field}。`
-    void save(turn, async () => { await module.apply(id, edit); return true }, message)
-  }
-
-  function renderResult(id: string, selection?: Selection, canRestore = selection?.kind === 'todo' && selection.change.kind === 'restore') {
+  function renderResult(id: string, selection?: Selection) {
     if (module) {
       const record = recordsById.get(id)
       if (!record) return null
@@ -298,16 +279,15 @@ export default function TodoCommandDialog({ workspaceKey, todos, visible, target
       </ClickableCard>
     }
     const item = todoById.get(id)
-    if (!item || (item.deletedAt !== undefined) !== canRestore) return null
+    if (!item || item.deletedAt !== undefined) return null
     const status = todoStatuses.find((entry) => entry.id === getTodoStatus(item, Date.now()))?.title
-    return <ClickableCard key={id} isDisabled={saving} padding={2} label={selection ? `选择 ${item.title}` : canRestore ? `恢复 ${item.title}` : `查看 ${item.title}`} onClick={() => {
+    return <ClickableCard key={id} isDisabled={saving} padding={2} label={selection ? `选择 ${item.title}` : `查看 ${item.title}`} onClick={() => {
       if (busy.current) return
       if (selection) applySelection(addTurn(), id, selection)
-      else if (canRestore) applyChange(addTurn(), id, { kind: 'restore' })
       else { close(false); onOpenDetails(id) }
     }}>
       <Text display="block">{item.title}</Text>
-      <Text type="supporting" color="secondary" display="block">{canRestore ? '回收站 · 点击恢复' : `${status} · 截止 ${formatTodoDueAt(item.dueAt)}`}</Text>
+      <Text type="supporting" color="secondary" display="block">{`${status} · 截止 ${formatTodoDueAt(item.dueAt)}`}</Text>
     </ClickableCard>
   }
 
@@ -322,26 +302,28 @@ export default function TodoCommandDialog({ workspaceKey, todos, visible, target
         <div className="todo-command-header">
           <HStack hAlign="between" vAlign="center">
             <Heading level={4} accessibilityLevel={2}>{label}</Heading>
-            <IconButton label={`关闭${label}`} icon={<Icon name="close" size={16} />} variant="ghost" size="sm" onClick={() => close()} />
+            <HStack gap={1} vAlign="center">
+              {turns.length > 0 && <Button label="查看句式" size="sm" variant="ghost" aria-expanded={showGuide} onClick={() => setShowGuide((value) => !value)} />}
+              <IconButton label={`关闭${label}`} icon={<Icon name="close" size={16} />} variant="ghost" size="sm" onClick={() => close()} />
+            </HStack>
           </HStack>
         </div>
         {context && <div className="todo-command-context">
           <Text type="supporting" color="secondary">{context}</Text>
         </div>}
         <div className="todo-command-history" ref={history} tabIndex={turns.length ? 0 : undefined} aria-label="指令记录">
-          {!turns.length ? <div className="todo-command-welcome">
-            <Heading level={3} accessibilityLevel={3}>{module ? `你想处理哪条${module.noun}？` : '今天先处理哪条待办？'}</Heading>
-            <div className="todo-command-examples" aria-label="示例指令">
-              {(module?.examples ?? examples).map((example) => <Button key={example.command} label={example.label} variant="secondary" size="sm"
-                onClick={() => setSuggestion(example)} />)}
-            </div>
-          </div> : <VStack gap={3}>
+          {(showGuide || !turns.length) && <div className="todo-command-examples" aria-label="指令句式">
+            {module?.calendarField && <Text type="supporting" color="secondary">时间对应{module.calendarField}，按日期保存和查询。</Text>}
+            {examples.map((command) => <Button key={command} label={command} variant="secondary" size="sm"
+              onClick={() => setSuggestion({ command })} />)}
+          </div>}
+          {turns.length > 0 && <VStack gap={3}>
             {turns.map((turn) => <VStack key={turn.id} gap={2}>
               {turn.command && <div className="todo-command-message"><Card padding={2}><Text>{turn.command}</Text></Card></div>}
               {turn.error && turn.reply ? <Banner status="error" title={turn.reply} /> : <div role="status"><Text>{turn.reply ?? '正在保存…'}</Text></div>}
-              {turn.results?.ids.map((id) => renderResult(id, undefined, turn.results?.trash))}
+              {turn.results?.map((id) => renderResult(id))}
               {turn.undo && todoById.get(turn.undo)?.deletedAt !== undefined && <HStack>
-                <Button label="撤销删除" size="sm" variant="secondary" isDisabled={saving} onClick={() => applyChange(addTurn(), turn.undo!, { kind: 'restore' })} />
+                <Button label="撤销删除" size="sm" variant="secondary" isDisabled={saving} onClick={() => restoreTodo(turn.undo!)} />
               </HStack>}
             </VStack>)}
             {choice?.ids.map((id) => renderResult(id, choice.selection))}

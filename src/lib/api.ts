@@ -89,7 +89,7 @@ export async function fetchRequirements(spaceId?: string): Promise<Requirement[]
   return (data || []).map(toReq)
 }
 
-export async function insertRequirement(r: Requirement) {
+export async function insertRequirement(r: Requirement, requireLaunchDate = false) {
   const payload = {
     id: r.id, space_id: r.spaceId, version: r.version, name: r.name,
     content: r.content, priority: r.priority, status: r.status, launch_date: r.launchDate || null, competitor_ids: r.competitorIds || null, created_at: r.createdAt,
@@ -98,6 +98,7 @@ export async function insertRequirement(r: Requirement) {
   if (error) {
     const competitorFallback = { ...payload, competitor_ids: undefined }
     const fallback = await supabase.from('requirements').insert(competitorFallback)
+    if (fallback.error && requireLaunchDate) throw new Error(fallback.error.message)
     if (fallback.error && Object.prototype.hasOwnProperty.call(payload, 'launch_date')) {
       const legacyFallback = { ...competitorFallback, launch_date: undefined }
       const legacyResult = await supabase.from('requirements').insert(legacyFallback)
@@ -186,14 +187,16 @@ export async function insertCompetitor(c: Competitor) {
   if (error) throw new Error(error.message)
 }
 
-export async function updateCompetitor(id: string, patch: Partial<Pick<Competitor, 'name' | 'url' | 'description'>>, expected?: Competitor) {
-  const payload = { ...patch, ...(patch.url !== undefined ? { url: patch.url || null } : {}) }
+export async function updateCompetitor(id: string, patch: Partial<Pick<Competitor, 'name' | 'url' | 'description' | 'createdAt'>>, expected?: Competitor) {
+  const { createdAt, ...fields } = patch
+  const payload = { ...fields, ...(patch.url !== undefined ? { url: patch.url || null } : {}), ...(createdAt !== undefined ? { created_at: createdAt } : {}) }
   let write = supabase.from('competitors').update(payload).eq('id', id)
   if (expected) {
     write = write.eq('space_id', expected.spaceId)
     if (patch.name !== undefined) write = write.eq('name', expected.name)
     if (patch.description !== undefined) write = expected.description ? write.eq('description', expected.description) : write.or('description.is.null,description.eq.""')
     if (patch.url !== undefined) write = expected.url ? write.eq('url', expected.url) : write.or('url.is.null,url.eq.""')
+    if (createdAt !== undefined) write = write.eq('created_at', expected.createdAt)
   }
   const { data, error } = await write.select('id').maybeSingle()
   if (error) throw new Error(error.message)

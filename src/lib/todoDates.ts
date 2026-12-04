@@ -1,13 +1,10 @@
 // Chinese calendar expressions and example coverage follow Duckling's time rules.
 // https://github.com/meta/duckling/blob/main/Duckling/Time/ZH/Rules.hs
-const calendarPhrase = String.raw`(?:前天|昨天|昨日|今天|今日|明天|明日|后天|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|[0-9０-９]{4}(?:-[0-9０-９]{1,2}-|/[0-9０-９]{1,2}/)[0-9０-９]{1,2}|(?:[0-9０-９]{4}年)?[0-9０-９]{1,2}月[0-9０-９]{1,2}[日号])`
+const calendarPhrase = String.raw`(?:前天|昨天|昨日|今天|今日|明天|明日|大大后天|大后天|后天|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|[0-9０-９]{4}(?:-[0-9０-９]{1,2}-|/[0-9０-９]{1,2}/)[0-9０-９]{1,2}|(?:[0-9０-９]{4}年)?[0-9０-９]{1,2}月[0-9０-９]{1,2}[日号])`
 const number = '[0-9０-９]{1,2}|[零〇一二两三四五六七八九十]{1,3}'
-const minutePhrase = `(?:[:：][0-9０-９]{2}|[点时](?: *(?:半|${number}) *分?)?)`
-const clockPhrase = `(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)? *(?:${number}) *${minutePhrase}`
-export const todoDatePhrase = `(?:${calendarPhrase}(?:[ T的]{0,3}${clockPhrase})?|${clockPhrase})`
 const calendarStart = new RegExp(`^${calendarPhrase}`, 'u')
 const clock = new RegExp(`^(凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)? *(${number}) *(?::(\\d{2})|[点时](?: *(半|${number}) *分?)?)$`, 'u')
-const dateAliases: Record<string, number> = { 前天: -2, 昨天: -1, 昨日: -1, 今天: 0, 今日: 0, 明天: 1, 明日: 1, 后天: 2 }
+const dateAliases: Record<string, number> = { 前天: -2, 昨天: -1, 昨日: -1, 今天: 0, 今日: 0, 明天: 1, 明日: 1, 后天: 2, 大后天: 3, 大大后天: 4 }
 
 function asNumber(value: string) {
   if (/^\d+$/u.test(value)) return Number(value)
@@ -41,15 +38,13 @@ function setCalendarDay(date: Date, day: string) {
   return true
 }
 
-export function parseTodoDeadline(input: string, now: number) {
+export function parseCommandTime(input: string, now: number) {
   const text = input.normalize('NFKC').trim().replace(/\s+/gu, ' ')
-    .replace(/^(?:截止|完成)(?:时间|日期)?\s*(?:设置为|设为|定为|是|为|到|在)?\s*:?\s*/u, '')
-    .replace(/^(?:在|到|最晚|最迟)\s*/u, '').replace(/\s*(?:(?:之?前)?截止|之?前|[。！])$/u, '').trimEnd()
   const date = new Date(now)
   const day = calendarStart.exec(text)?.[0]
   if (day && !setCalendarDay(date, day)) return
   const time = day ? text.slice(day.length).replace(/^\s*[T的]?\s*/u, '') : text
-  if (day && !time) return date.setHours(23, 59, 0, 0)
+  if (day && !time) return { at: date.setHours(23, 59, 0, 0), dayOnly: true }
 
   const match = clock.exec(time)
   if (!match) return
@@ -64,10 +59,10 @@ export function parseTodoDeadline(input: string, now: number) {
   if (period === '凌晨' && hour === 12) hour = 0
   if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59 || (period === '上午' && hour === 12)) return
   const stamp = date.setHours(hour, minute, 0, 0)
-  if (date.getHours() === hour && date.getMinutes() === minute) return stamp
+  if (date.getHours() === hour && date.getMinutes() === minute) return { at: stamp, dayOnly: false }
 }
 
-export function todoDueDay(date: number): [start: number, end: number] {
+export function commandDay(date: number): [start: number, end: number] {
   const day = new Date(date)
   const start = day.setHours(0, 0, 0, 0)
   const end = day.setDate(day.getDate() + 1)

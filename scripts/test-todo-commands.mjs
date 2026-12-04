@@ -9,70 +9,45 @@ const server = await createServer({
   appType: 'custom',
 })
 try {
-  const { parseTodoCommand: parse } = await server.ssrLoadModule('/src/lib/todoCommands.ts')
+  const { parseRecordCommand: parse, commandTime, commandExamples } = await server.ssrLoadModule('/src/lib/recordCommands.ts')
+  const todo = { noun: '待办', aliases: ['待办事项'] }
   const stamp = (day, hour = 23, minute = 59) => new Date(2026, 11, day, hour, minute).getTime()
   const now = stamp(5, 14, 0)
 
-  await test('自然语言新增待办，提取标题和截止时间', () => {
-    const examples = [
-      ['我今天要完成的事情是：发报价单', '发报价单', stamp(5)],
-      ['我今天要做的事是发报价单', '发报价单', stamp(5)],
-      ['帮我记一下：发报价单', '发报价单', stamp(5)],
-      ['把发报价单加到待办', '发报价单', stamp(5)],
-      ['我得在明天下午四点之前完成发报价单', '发报价单', stamp(6, 16, 0)],
-      ['报价单今天 16:00 前要发出去', '发报价单', stamp(5, 16, 0)],
-      ['验收报告最迟 2026-12-10 18:00 要交', '交验收报告', stamp(10, 18, 0)],
-      ['下周五下午四点半要验收测试', '验收测试', stamp(11, 16, 30)],
-      ['今天要完成的事情是：整理  Pro  Max  报价单', '整理  Pro  Max  报价单', stamp(5)],
-      ['验收测试安排在下周五', '验收测试', stamp(11)],
-      ['１２月１０日下午四点要发报价单', '发报价单', stamp(10, 16, 0)],
-      ['本周五早上九点交验收报告', '交验收报告', stamp(4, 9, 0)],
-      ['新增一条待办：测试 111，截止时间为明天的下午四点', '测试 111', stamp(6, 16, 0)],
-      ['新增待办「整理明天的计划」', '整理明天的计划', stamp(5)],
-      ['新增待办：发报价单、备份材料，写复盘', '发报价单、备份材料，写复盘', stamp(5)],
-    ]
-    for (const [input, title, dueAt] of examples) assert.deepEqual(parse(input, now), { kind: 'create', title, dueAt }, input)
-  })
-
-  await test('疑问、陈述、歧义和无效日期不能触发写入', () => {
-    const noCommand = [
-      '我今天已经发了报价单', '发报价单可能要等下周', '今天要发报价单吗？', '今天不要发报价单',
-      '如果今天要发报价单，先通知我', '删除待办「报价单」？', '删除所有待办', '我明天有空',
-      '今天完成了报价单', '我今天要完成的事情是：', '今天要完成',
-      '甲' + ' '.repeat(980) + '乙',
-    ]
-    for (const input of noCommand) assert.equal(parse(input, now), undefined, input)
-    for (const input of ['明天25点要发报价单', '新增待办「验收计划」，2026-02-30 截止', '新增待办：发邮件，截止时间为月底']) {
-      assert.equal(parse(input, now)?.dueAt, undefined, input)
+  await test('各模块使用同一套增删改查句式', () => {
+    for (const noun of ['待办', '需求', '竞品', '任务', '知识库', '会议纪要', '复盘', '资料库', '选品', '投流']) {
+      const scope = { noun }
+      assert.deepEqual(parse('新增' + noun + '：「测试，第二版」，时间为 大大后天', scope), { kind: 'create', title: '测试，第二版', time: '大大后天' })
+      assert.deepEqual(parse('修改' + noun + '：测试，名称 修改为 新测试', scope), { kind: 'edit', target: '测试', edit: { field: '名称', text: '新测试' } })
+      assert.deepEqual(parse('删除' + noun + '：测试', scope), { kind: 'delete', target: '测试' })
+      assert.deepEqual(parse('查看测试', scope), { kind: 'query', term: '测试' })
+      assert.deepEqual(parse('查看' + noun, scope), { kind: 'query', term: '' })
+      assert.deepEqual(parse('查看未完成的' + noun, scope), { kind: 'query', term: '', pending: true })
+      assert.deepEqual(parse('查看时间为 明天下午四点 的' + noun, scope), { kind: 'query', term: '', time: '明天下午四点' })
+      for (const example of commandExamples(noun, '名称', '新名称', true)) assert.ok(parse(example, scope), example)
     }
   })
 
-  await test('查询支持日期、状态、关键词和详情', () => {
-    assert.deepEqual(parse('我今天有哪些事要做？', now), {
-      kind: 'query', filter: 'open', term: '', dueDay: [stamp(5, 0, 0), stamp(6, 0, 0)],
-    })
-    assert.deepEqual(parse('查看明天截止的未完成待办「报价」', now), {
-      kind: 'query', filter: 'open', term: '报价', dueDay: [stamp(6, 0, 0), stamp(7, 0, 0)],
-    })
-    assert.deepEqual(parse('搜索「明天的计划」', now), { kind: 'query', filter: 'all', term: '明天的计划' })
-    assert.deepEqual(parse('打开待办「发报价单」', now), { kind: 'query', filter: 'all', term: '发报价单', open: true })
-    assert.deepEqual(parse('查看回收站', now), { kind: 'query', filter: 'trash', term: '' })
+  await test('旧句式、跨模块写入和缺参数不会解析成操作', () => {
+    for (const input of [
+      '我今天要完成10个选品', '新增一个今天的待办：测试', '新增待办：测试',
+      '新建待办：测试，时间为今天', '删除待办测试', '把测试改到明天', '打开待办',
+      '删除待办：所有', '删除需求：测试', '新增需求：测试，时间为今天',
+      '修改待办：测试，状态 修改为', '修改待办：，名称 修改为测试', '查看时间为明天的需求',
+    ]) assert.equal(parse(input, todo), undefined, input)
+    assert.deepEqual(parse('新增待办事项:测试,时间为今天', todo), { kind: 'create', title: '测试', time: '今天' })
   })
 
-  await test('修改、完成、重新打开、删除及恢复', () => {
-    const target = '发报价单'
-    const examples = [
-      ['把「发报价单」改到明天下午四点', { kind: 'reschedule', dueAt: stamp(6, 16, 0) }],
-      ['把「发报价单」提前到明早', { kind: 'reschedule', dueAt: undefined }],
-      ['把「发报价单」改名叫「交验收报告」', { kind: 'rename', text: '交验收报告' }],
-      ['把「发报价单」的内容改成：发邮件', { kind: 'replace', text: '发邮件' }],
-      ['给「发报价单」补一句：抄送客户', { kind: 'append', text: '抄送客户' }],
-      ['勾掉待办「发报价单」', { kind: 'complete' }],
-      ['把「发报价单」改回未完成', { kind: 'reopen' }],
-      ['把「发报价单」移入回收站', { kind: 'trash' }],
-      ['把「发报价单」从回收站恢复', { kind: 'restore' }],
-    ]
-    for (const [input, change] of examples) assert.deepEqual(parse(input, now), { kind: 'change', target, change }, input)
+  await test('相对日期、星期、具体日期时间和无效时间', () => {
+    for (const [text, at] of [
+      ['今天', stamp(5)], ['明天', stamp(6)], ['后天', stamp(7)], ['大后天', stamp(8)], ['大大后天', stamp(9)],
+      ['周一', stamp(7)], ['周二', stamp(8)], ['周三', stamp(9)], ['周四', stamp(10)], ['周五', stamp(11)],
+      ['周六', stamp(5)], ['周日', stamp(6)], ['2026-12-10', stamp(10)],
+    ]) assert.deepEqual(commandTime(text, now), { at, dayOnly: true }, text)
+    for (const [text, at] of [['明天下午四点半', stamp(6, 16, 30)], ['2026-12-10 18:00', stamp(10, 18, 0)], ['16:00', stamp(5, 16, 0)]]) {
+      assert.deepEqual(commandTime(text, now), { at, dayOnly: false }, text)
+    }
+    for (const text of ['2026-02-30', '明天25点', '月底', '']) assert.throws(() => commandTime(text, now), /时间格式有误/, text)
   })
 } finally {
   await server.close()

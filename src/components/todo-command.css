@@ -263,23 +263,13 @@
   overscroll-behavior: contain;
 }
 
-.todo-command-welcome {
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: var(--spacing-4);
-  min-block-size: 100%;
-  padding-block-end: var(--spacing-5);
-  text-align: center;
-}
-
 .todo-command-examples {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--spacing-2);
+  margin-block-end: var(--spacing-4);
 }
 
-.todo-command-examples > button { border-radius: var(--radius-full); }
+.todo-command-examples > button { justify-content: flex-start; min-inline-size: 0; }
 .todo-command-message { align-self: end; max-inline-size: 90%; white-space: pre-wrap; }
 
 .todo-command-compose {
